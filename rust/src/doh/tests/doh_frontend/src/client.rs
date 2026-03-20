@@ -89,9 +89,9 @@ impl Client {
 
         loop {
             match h3_conn.poll(&mut self.conn) {
-                Ok((stream_id, quiche::h3::Event::Headers { list, has_body })) => {
+                Ok((stream_id, quiche::h3::Event::Headers { list, more_frames })) => {
                     info!(
-                        "Processing HTTP/3 Headers {list:?} on stream id {stream_id} has_body {has_body}"
+                        "Processing HTTP/3 Headers {list:?} on stream id {stream_id} more_frames {more_frames}"
                     );
 
                     // Find ":path" field to get the query.
