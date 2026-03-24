@@ -19,7 +19,6 @@
 use crate::dns_proxy::server::NetworkContext;
 use crate::dns_proxy::server::Server;
 use crate::dns_proxy::server::UpstreamConfig;
-use crate::dns_proxy::socketbroker::SocketBroker;
 use cxx::UniquePtr;
 use socket2::Domain;
 use socket2::Socket;
@@ -114,14 +113,10 @@ fn ffi_proxy_server_new(
     // TODO: consider whether panicking on error is ok here and below.
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 
-    let socket = if use_socket_broker {
-        // Note that SocketBroker::fork_exec() blocks until the socketbroker is ready.
-        let mut socketbroker = SocketBroker::fork_exec(&runtime).unwrap();
-
-        // udp_socket is guaranteed to exist if socketbroker::fork_exec succeeded.
-        socketbroker.udp_socket.take().unwrap()
-    } else {
-        // TODO: this block copied from socketbroker/src/main.rs:create_socket() -- merge with it.
+    if use_socket_broker {
+        std::fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0").unwrap();
+    }
+    let socket = {
         let socket = Socket::new(Domain::IPV6, Type::DGRAM.nonblocking().cloexec(), None).unwrap();
 
         socket.set_only_v6(false).unwrap();
@@ -139,6 +134,9 @@ fn ffi_proxy_server_new(
 
         socket.into()
     };
+    if use_socket_broker {
+        std::fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "1024").unwrap();
+    }
     Box::new(Server::new(runtime, socket, network_context).unwrap())
 }
 

@@ -22,4 +22,3 @@
 mod ffi;
 mod packet;
 mod server;
-mod socketbroker;
