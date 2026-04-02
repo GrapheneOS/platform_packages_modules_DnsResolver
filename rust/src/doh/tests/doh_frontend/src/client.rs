@@ -316,11 +316,11 @@ impl ClientMap {
         self.clients.get_mut(id)
     }
 
-    pub fn iter_mut(&mut self) -> hash_map::IterMut<ConnectionID, Client> {
+    pub fn iter_mut(&mut self) -> hash_map::IterMut<'_, ConnectionID, Client> {
         self.clients.iter_mut()
     }
 
-    pub fn iter(&mut self) -> hash_map::Iter<ConnectionID, Client> {
+    pub fn iter(&mut self) -> hash_map::Iter<'_, ConnectionID, Client> {
         self.clients.iter()
     }
 
