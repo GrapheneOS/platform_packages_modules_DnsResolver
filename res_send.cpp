@@ -1068,9 +1068,11 @@ static Result<std::vector<int>> udpRetryingPoll(ResState* statp, const timespec*
 }
 
 static Result<std::vector<int>> udpRetryingPollWrapper(ResState* statp, int addrInfo,
-                                                       const timespec* finish) {
-    const bool keepListeningUdp =
-            android::net::Experiments::getInstance()->getFlag("keep_listening_udp", 0);
+                                                       const timespec* finish, res_params* params) {
+    // Keep listening on UDP sockets if the short base timeout is used or the flag is enabled.
+    bool keepListeningUdp =
+            android::net::Experiments::getInstance()->getFlag("keep_listening_udp", 0) ||
+            (params->base_timeout_msec < RES_TIMEOUT);
     if (keepListeningUdp) return udpRetryingPoll(statp, finish);
 
     if (int n = retrying_poll(statp->udpsocks[addrInfo], POLLIN, finish); n <= 0) {
@@ -1180,7 +1182,7 @@ static int send_dg(ResState* statp, res_params* params, span<const uint8_t> msg,
     timespec finish = evAddTime(start_time, timeout);
     for (;;) {
         // Wait for reply.
-        auto result = udpRetryingPollWrapper(statp, *ns, &finish);
+        auto result = udpRetryingPollWrapper(statp, *ns, &finish, params);
 
         if (!result.has_value()) {
             const bool isTimeout = (result.error().code() == ETIMEDOUT);
