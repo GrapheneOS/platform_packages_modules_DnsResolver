@@ -415,11 +415,15 @@ void PrivateDnsConfiguration::sendPrivateDnsValidationEvent(const ServerIdentity
             .netId = static_cast<int32_t>(netId),
             .ipAddress = identity.sockaddr.ip().toString(),
             .hostname = identity.provider,
-            .validation = success ? IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_SUCCESS
-                                  : IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_FAILURE,
+            .validation = success ? static_cast<int32_t>(IDnsResolverUnsolicitedEventListener::
+                                                                 VALIDATION_RESULT_SUCCESS)
+                                  : static_cast<int32_t>(IDnsResolverUnsolicitedEventListener::
+                                                                 VALIDATION_RESULT_FAILURE),
             .protocol = (identity.sockaddr.port() == kDotPort)
-                                ? IDnsResolverUnsolicitedEventListener::PROTOCOL_DOT
-                                : IDnsResolverUnsolicitedEventListener::PROTOCOL_DOH,
+                                ? static_cast<int32_t>(
+                                          IDnsResolverUnsolicitedEventListener::PROTOCOL_DOT)
+                                : static_cast<int32_t>(
+                                          IDnsResolverUnsolicitedEventListener::PROTOCOL_DOH),
     };
     for (const auto& it : unsolEventListeners) {
         it->onPrivateDnsValidationEvent(validationEvent);

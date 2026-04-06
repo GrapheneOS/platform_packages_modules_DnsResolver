@@ -202,8 +202,11 @@ class BaseTest : public NetNativeTestBase {
     bool WaitForPrivateDnsValidation(std::string serverAddr, bool validated, int protocol) {
         return sUnsolicitedEventListener->waitForPrivateDnsValidation(
                 serverAddr,
-                validated ? IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_SUCCESS
-                          : IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_FAILURE,
+                validated
+                        ? static_cast<int32_t>(
+                                  IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_SUCCESS)
+                        : static_cast<int32_t>(
+                                  IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_FAILURE),
                 protocol);
     }
 

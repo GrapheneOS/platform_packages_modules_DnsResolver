@@ -269,8 +269,10 @@ class ResolverTest : public NetNativeTestBase {
         return sDnsMetricsListener->waitForNat64Prefix(status, timeout) &&
                sUnsolicitedEventListener->waitForNat64Prefix(
                        status == EXPECT_FOUND
-                               ? IDnsResolverUnsolicitedEventListener::PREFIX_OPERATION_ADDED
-                               : IDnsResolverUnsolicitedEventListener::PREFIX_OPERATION_REMOVED,
+                               ? static_cast<int32_t>(IDnsResolverUnsolicitedEventListener::
+                                                              PREFIX_OPERATION_ADDED)
+                               : static_cast<int32_t>(IDnsResolverUnsolicitedEventListener::
+                                                              PREFIX_OPERATION_REMOVED),
                        timeout);
     }
 
@@ -278,8 +280,10 @@ class ResolverTest : public NetNativeTestBase {
         return sDnsMetricsListener->waitForPrivateDnsValidation(serverAddr, validated) &&
                sUnsolicitedEventListener->waitForPrivateDnsValidation(
                        serverAddr,
-                       validated ? IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_SUCCESS
-                                 : IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_FAILURE,
+                       validated ? static_cast<int32_t>(IDnsResolverUnsolicitedEventListener::
+                                                                VALIDATION_RESULT_SUCCESS)
+                                 : static_cast<int32_t>(IDnsResolverUnsolicitedEventListener::
+                                                                VALIDATION_RESULT_FAILURE),
                        IDnsResolverUnsolicitedEventListener::PROTOCOL_DOT);
     }
 
