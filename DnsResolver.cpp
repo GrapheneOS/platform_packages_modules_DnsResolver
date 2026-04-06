@@ -28,21 +28,20 @@
 #include "res_debug.h"
 #include "util.h"
 
+// Due to CFI and support for older Android OS versions, you likely cannot
+// ever change the signature of this function - that means you also cannot
+// extend the ResolverNetdCallbacks structure.
+//
+// If you want to extend it you likely need to embed it in a larger struct,
+// pass a pointer to the embedded struct (so types match) and then cast
+// back (in an api check protected if statement within)
 bool resolv_init(const ResolverNetdCallbacks* callbacks) {
     android::base::InitLogging(/*argv=*/nullptr);
     LOG(INFO) << __func__ << ": Initializing resolver";
     const bool isDebug = isDebuggable();
     resolv_set_log_severity(isDebug ? android::base::INFO : android::base::WARNING);
     doh_init_logger(isDebug ? DOH_LOG_LEVEL_INFO : DOH_LOG_LEVEL_WARN);
-    using android::net::gResNetdCallbacks;
-    // we copy into our local structure as the 'callbacks' pointer may point to only a prefix struct
-    // depending on api level, all current fields are guaranteed present on R and we only support S+
-    gResNetdCallbacks.check_calling_permission = callbacks->check_calling_permission;
-    gResNetdCallbacks.get_network_context = callbacks->get_network_context;
-    gResNetdCallbacks.log = callbacks->log;
-    gResNetdCallbacks.tagSocket = callbacks->tagSocket;
-    gResNetdCallbacks.evaluate_domain_name = callbacks->evaluate_domain_name;
-    // if any more fields are added they will need to be copied within api checks
+    android::net::gResNetdCallbacks = *callbacks;
     android::net::gDnsResolv = android::net::DnsResolver::getInstance();
     return android::net::gDnsResolv->start();
 }
