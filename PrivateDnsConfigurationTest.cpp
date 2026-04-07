@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 #include <netdutils/NetNativeTestBase.h>
 #include <resolv_stats_test_utils.h>
+#include <sys/system_properties.h>
 #include "tests/resolv_test_callbacks.h"
 
 #include "PrivateDnsConfiguration.h"
@@ -46,6 +47,9 @@ class PrivateDnsConfigurationTest : public NetNativeTestBase {
     };
 
     static void SetUpTestSuite() {
+        // Set log levels to DEBUG to get more log outputs.
+        setLogLevelsToDebug();
+
         // stopServer() will be called in their destructor.
         ASSERT_TRUE(tls1.startServer());
         ASSERT_TRUE(tls2.startServer());
@@ -100,6 +104,11 @@ class PrivateDnsConfigurationTest : public NetNativeTestBase {
         mPdc.set(kNetId, kMark, {}, {});
     }
 
+    static void TearDownTestSuite() {
+        // Reset the log levels to the original values.
+        resetLogLevels();
+    }
+
   protected:
     class MockObserver : public PrivateDnsValidationObserver {
       public:
@@ -145,11 +154,32 @@ class PrivateDnsConfigurationTest : public NetNativeTestBase {
         return mPdc.getDotServer(identity, netId).ok();
     }
 
+    static void setLogLevelsToDebug() {
+        __system_property_get(kResolvTag, logLevelResolv);
+        __system_property_get(kDnsResponderTag, logLevelDnsResponder);
+        __system_property_get(kDnsTlsFrontendTag, logLevelDnsTlsFrontend);
+
+        __system_property_set(kResolvTag, kLogLevelDebug);
+        __system_property_set(kDnsResponderTag, kLogLevelDebug);
+        __system_property_set(kDnsTlsFrontendTag, kLogLevelDebug);
+    }
+
+    static void resetLogLevels() {
+        __system_property_set(kResolvTag, logLevelResolv);
+        __system_property_set(kDnsResponderTag, logLevelDnsResponder);
+        __system_property_set(kDnsTlsFrontendTag, logLevelDnsTlsFrontend);
+    }
+
     static constexpr uint32_t kNetId = 30;
     static constexpr uint32_t kMark = 30;
     static constexpr char kBackend[] = "127.0.2.1";
     static constexpr char kServer1[] = "127.0.2.2";
     static constexpr char kServer2[] = "127.0.2.3";
+
+    static constexpr char kResolvTag[] = "log.tag.resolv";
+    static constexpr char kDnsResponderTag[] = "log.tag.dnsResponder";
+    static constexpr char kDnsTlsFrontendTag[] = "log.tag.dnsTlsFrontend";
+    static constexpr char kLogLevelDebug[] = "DEBUG";
 
     MockObserver mObserver;
     inline static WrappedPrivateDnsConfiguration mPdc;
@@ -161,6 +191,10 @@ class PrivateDnsConfigurationTest : public NetNativeTestBase {
     inline static test::DNSResponder backend{kBackend, "53"};
     inline static test::DNSResponder backend1ForUdpProbe{kServer1, "53"};
     inline static test::DNSResponder backend2ForUdpProbe{kServer2, "53"};
+
+    inline static char logLevelResolv[10];
+    inline static char logLevelDnsResponder[10];
+    inline static char logLevelDnsTlsFrontend[10];
 };
 
 TEST_F(PrivateDnsConfigurationTest, ValidationSuccess) {
