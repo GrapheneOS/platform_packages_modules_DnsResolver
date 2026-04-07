@@ -17,10 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <vector>
-
-#include "rust/cxx.h"
 
 namespace android {
 namespace net {
@@ -42,6 +39,7 @@ class DnsProxy {
     // Default constructor depending on DnsResolver global variables.
     DnsProxy();
     DnsProxy(DnsMarkCallback&& dnsMarkCallback, NameServersCallback&& nameServersCallback);
+    ~DnsProxy();
 
     DnsProxy(DnsProxy const&) = delete;
     void operator=(DnsProxy const&) = delete;
@@ -50,7 +48,7 @@ class DnsProxy {
     int stopDnsForwarding(uint32_t ifindex);
 
   private:
-    rust::Box<OpaqueServer> mServer;
+    OpaqueServer* mServer;
 };
 }  // namespace dns_proxy_ffi
 }  // namespace net

@@ -14,19 +14,12 @@
  * limitations under the License.
  */
 
-//! DNS Proxy C FFI .
+//! DNS Proxy C FFI.
 
-use crate::dns_proxy::server::NetworkContext;
-use crate::dns_proxy::server::Server;
-use crate::dns_proxy::server::UpstreamConfig;
+use crate::dns_proxy::server::{NetworkContext, Server, UpstreamConfig};
 use cxx::UniquePtr;
-use socket2::Domain;
-use socket2::Socket;
-use socket2::Type;
 use static_assertions::assert_impl_all;
 use std::net::IpAddr;
-use std::net::Ipv6Addr;
-use std::net::SocketAddrV6;
 
 #[cxx::bridge(namespace = "android::net::dns_proxy_ffi")]
 #[allow(clippy::needless_maybe_sized)]
@@ -55,8 +48,9 @@ mod cpp2rust {
         fn ffi_proxy_server_new(
             get_dns_mark_cb: UniquePtr<DnsMarkCallback>,
             get_name_servers_cb: UniquePtr<NameServersCallback>,
-            use_socket_broker: bool,
-        ) -> Box<OpaqueServer>;
+        ) -> *mut OpaqueServer;
+
+        unsafe fn ffi_proxy_server_free(server: *mut OpaqueServer);
 
         fn ffi_configure_forwarding(self: &OpaqueServer, ifindex: u32, netid: u32, uid: u32)
             -> i32;
@@ -106,38 +100,18 @@ assert_impl_all!(Server: Send, Sync);
 fn ffi_proxy_server_new(
     get_dns_mark_cb: UniquePtr<cpp2rust::DnsMarkCallback>,
     get_name_servers_cb: UniquePtr<cpp2rust::NameServersCallback>,
-    use_socket_broker: bool,
-) -> Box<OpaqueServer> {
+) -> *mut OpaqueServer {
     let network_context = ResolverCallbacks { get_dns_mark_cb, get_name_servers_cb };
+    Box::into_raw(Box::new(OpaqueServer::open(network_context).unwrap()))
+}
 
-    // TODO: consider whether panicking on error is ok here and below.
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-
-    if use_socket_broker {
-        std::fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0").unwrap();
+unsafe fn ffi_proxy_server_free(server: *mut OpaqueServer) {
+    if !server.is_null() {
+        // SAFETY: This function is only ever called from DnsProxy::~DnsProxy() and handles null
+        // values safely.
+        let server = unsafe { Box::from_raw(server) };
+        server.stop();
     }
-    let socket = {
-        let socket = Socket::new(Domain::IPV6, Type::DGRAM.nonblocking().cloexec(), None).unwrap();
-
-        socket.set_only_v6(false).unwrap();
-        socket.set_reuse_address(true).unwrap();
-
-        // Bind socket to port 53
-        let addr = SocketAddrV6::new(
-            Ipv6Addr::UNSPECIFIED,
-            53, /*port*/
-            0,  /*flowinfo*/
-            0,  /*scope*/
-        );
-
-        socket.bind(&addr.into()).unwrap();
-
-        socket.into()
-    };
-    if use_socket_broker {
-        std::fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "1024").unwrap();
-    }
-    Box::new(Server::new(runtime, socket, network_context).unwrap())
 }
 
 pub trait IntoErrorCode {
@@ -154,13 +128,21 @@ impl<T> IntoErrorCode for anyhow::Result<T> {
 }
 
 impl OpaqueServer {
-    fn ffi_configure_forwarding(self: &OpaqueServer, ifindex: u32, netid: u32, uid: u32) -> i32 {
-        // TODO: consider logging error here before it gets lost.
-        self.configure_dns_forwarding(ifindex, netid, uid).into_error_code()
+    fn ffi_configure_forwarding(&self, ifindex: u32, netid: u32, uid: u32) -> i32 {
+        let res = self.configure_dns_forwarding(ifindex, netid, uid);
+        if let Err(e) = &res {
+            log::error!(
+                "ffi_configure_forwarding(ifindex={ifindex}, netid={netid}, uid={uid}): {e}"
+            );
+        }
+        res.into_error_code()
     }
 
-    fn ffi_stop_forwarding(self: &OpaqueServer, ifindex: u32) -> i32 {
-        // TODO: consider logging error here before it gets lost.
-        self.stop_forwarding(ifindex).into_error_code()
+    fn ffi_stop_forwarding(&self, ifindex: u32) -> i32 {
+        let res = self.stop_forwarding(ifindex);
+        if let Err(e) = &res {
+            log::error!("ffi_stop_forwarding(ifindex={ifindex}): {e}");
+        }
+        res.into_error_code()
     }
 }
