@@ -62,24 +62,27 @@ impl Driver {
     }
 
     async fn drive_once(&mut self) -> Result<()> {
-        if let Some(command) = self.command_rx.recv().await {
-            trace!("dispatch command: {command:?}");
-            match command {
-                Command::Probe { info, timeout } => debug_err(self.probe(info, timeout).await),
-                Command::Query { net_id, base64_query, expired_time, resp } => {
-                    debug_err(self.query(net_id, base64_query, expired_time, resp).await)
+        match self.command_rx.recv().await {
+            Some(command) => {
+                trace!("dispatch command: {command:?}");
+                match command {
+                    Command::Probe { info, timeout } => debug_err(self.probe(info, timeout).await),
+                    Command::Query { net_id, base64_query, expired_time, resp } => {
+                        debug_err(self.query(net_id, base64_query, expired_time, resp).await)
+                    }
+                    Command::Clear { net_id } => {
+                        self.networks.remove(&net_id);
+                        self.config_cache.garbage_collect();
+                    }
+                    Command::Exit => {
+                        bail!("Death due to Exit")
+                    }
                 }
-                Command::Clear { net_id } => {
-                    self.networks.remove(&net_id);
-                    self.config_cache.garbage_collect();
-                }
-                Command::Exit => {
-                    bail!("Death due to Exit")
-                }
+                Ok(())
             }
-            Ok(())
-        } else {
-            bail!("Death due to command_tx dying")
+            _ => {
+                bail!("Death due to command_tx dying")
+            }
         }
     }
 

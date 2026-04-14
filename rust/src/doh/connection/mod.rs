@@ -219,7 +219,7 @@ impl Connection {
         &self,
         headers: Vec<h3::Header>,
         expiry: Option<BootTime>,
-    ) -> Result<impl Future<Output = Option<Stream>>> {
+    ) -> Result<impl Future<Output = Option<Stream>> + use<>> {
         let (response_tx, response_rx) = oneshot::channel();
         self.request_tx.send(Request { headers, response_tx, expiry }).await?;
         Ok(async move { response_rx.await.ok() })

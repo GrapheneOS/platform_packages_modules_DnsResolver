@@ -133,7 +133,7 @@ fn level_from_u32(level: u32) -> Option<log::LevelFilter> {
 /// Performs static initialization for android logger.
 /// If an invalid level is passed, defaults to logging errors only.
 /// If called more than once, it will have no effect on subsequent calls.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn doh_init_logger(level: u32) {
     let log_level = level_from_u32(level).unwrap_or(log::LevelFilter::Error);
     android_logger::init_once(android_logger::Config::default().with_max_level(log_level));
@@ -141,7 +141,7 @@ pub extern "C" fn doh_init_logger(level: u32) {
 
 /// Set the log level.
 /// If an invalid level is passed, defaults to logging errors only.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn doh_set_log_level(level: u32) {
     let level_filter = level_from_u32(level).unwrap_or(log::LevelFilter::Error);
     log::set_max_level(level_filter);
@@ -149,7 +149,7 @@ pub extern "C" fn doh_set_log_level(level: u32) {
 
 /// Performs the initialization for the DoH engine.
 /// Creates and returns a DoH engine instance.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn doh_dispatcher_new(
     validation_fn: ValidationCallback,
     tag_socket_fn: TagSocketCallback,
@@ -172,7 +172,7 @@ pub extern "C" fn doh_dispatcher_new(
 ///
 /// `doh` must be a non-null pointer previously created by `doh_dispatcher_new()`
 /// and not yet deleted by `doh_dispatcher_delete()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn doh_dispatcher_delete(doh: *mut DohDispatcher) {
     // SAFETY: The caller guarantees that `doh` was created by `doh_dispatcher_new` (which does so
     // using `Box::into_raw`), and that it hasn't yet been deleted by this function.
@@ -185,7 +185,7 @@ pub unsafe extern "C" fn doh_dispatcher_delete(doh: *mut DohDispatcher) {
 /// `doh` must be a non-null pointer previously created by `doh_dispatcher_new()`
 /// and not yet deleted by `doh_dispatcher_delete()`.
 /// `url`, `domain`, `ip_addr`, `cert_path` are null terminated strings.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn doh_net_new(
     doh: &DohDispatcher,
     net_id: u32,
@@ -265,7 +265,7 @@ pub unsafe extern "C" fn doh_net_new(
 /// and not yet deleted by `doh_dispatcher_delete()`.
 /// `dns_query` must point to a buffer at least `dns_query_len` in size.
 /// `response` must point to a buffer at least `response_len` in size.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn doh_query(
     doh: &DohDispatcher,
     net_id: u32,
@@ -298,39 +298,41 @@ pub unsafe extern "C" fn doh_query(
         return DOH_RESULT_CAN_NOT_SEND;
     }
 
-    if let Ok(rt) = Builder::new_current_thread().enable_all().build() {
-        let local = task::LocalSet::new();
-        match local.block_on(&rt, async { timeout(t, resp_rx).await }) {
-            Ok(v) => match v {
+    match Builder::new_current_thread().enable_all().build() {
+        Ok(rt) => {
+            let local = task::LocalSet::new();
+            match local.block_on(&rt, async { timeout(t, resp_rx).await }) {
                 Ok(v) => match v {
-                    Response::Success { answer } => {
-                        if answer.len() > response_len || answer.len() > isize::MAX as usize {
-                            return DOH_RESULT_INTERNAL_ERROR;
+                    Ok(v) => match v {
+                        Response::Success { answer } => {
+                            if answer.len() > response_len || answer.len() > isize::MAX as usize {
+                                return DOH_RESULT_INTERNAL_ERROR;
+                            }
+                            // SAFETY: The caller guarantees that response points to a valid buffer at
+                            // least `response_len` long, and we just checked that `answer.len()` is no
+                            // longer than `response_len`.
+                            let response =
+                                unsafe { slice::from_raw_parts_mut(response, answer.len()) };
+                            response.copy_from_slice(&answer);
+                            answer.len() as ssize_t
                         }
-                        // SAFETY: The caller guarantees that response points to a valid buffer at
-                        // least `response_len` long, and we just checked that `answer.len()` is no
-                        // longer than `response_len`.
-                        let response = unsafe { slice::from_raw_parts_mut(response, answer.len()) };
-                        response.copy_from_slice(&answer);
-                        answer.len() as ssize_t
-                    }
-                    rsp => {
-                        error!("Non-successful response: {rsp:?}");
+                        rsp => {
+                            error!("Non-successful response: {rsp:?}");
+                            DOH_RESULT_CAN_NOT_SEND
+                        }
+                    },
+                    Err(e) => {
+                        error!("no result {e}");
                         DOH_RESULT_CAN_NOT_SEND
                     }
                 },
                 Err(e) => {
-                    error!("no result {e}");
-                    DOH_RESULT_CAN_NOT_SEND
+                    error!("timeout: {e}");
+                    DOH_RESULT_TIMEOUT
                 }
-            },
-            Err(e) => {
-                error!("timeout: {e}");
-                DOH_RESULT_TIMEOUT
             }
         }
-    } else {
-        DOH_RESULT_CAN_NOT_SEND
+        _ => DOH_RESULT_CAN_NOT_SEND,
     }
 }
 
@@ -338,7 +340,7 @@ pub unsafe extern "C" fn doh_query(
 /// # Safety
 /// `doh` must be a non-null pointer previously created by `doh_dispatcher_new()`
 /// and not yet deleted by `doh_dispatcher_delete()`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn doh_net_delete(doh: &DohDispatcher, net_id: u32) {
     if let Err(e) = doh.lock().send_cmd(Command::Clear { net_id }) {
         error!("Failed to send the query: {e:?}");

@@ -31,7 +31,7 @@ use std::str::FromStr;
 ///
 /// The parameters `addr`, `port`, `backend_addr`, and `backend_port` must all point to null
 /// terminated UTF-8 encoded strings.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn frontend_new(
     addr: *const c_char,
     port: *const c_char,
@@ -62,13 +62,13 @@ pub unsafe extern "C" fn frontend_new(
 
 /// Starts the `DohFrontend` worker thread. Returns true if the worker thread is spawned
 /// successfully; otherwise, it returns false.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn frontend_start(doh: &mut DohFrontend) -> bool {
     doh.start().or_else(logging_and_return_err).is_ok()
 }
 
 /// Stops the `DohFrontend` worker thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn frontend_stop(doh: &mut DohFrontend) -> bool {
     doh.stop().or_else(logging_and_return_err).is_ok()
 }
@@ -83,7 +83,7 @@ pub extern "C" fn frontend_stop(doh: &mut DohFrontend) -> bool {
 ///
 /// `doh` must be a pointer either null or previously returned by `frontend_new`, and not yet passed
 /// to `frontend_delete`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn frontend_delete(doh: *mut DohFrontend) {
     if !doh.is_null() {
         // SAFETY: Our caller promised that `doh` was either null or previously returned by
@@ -98,7 +98,7 @@ pub unsafe extern "C" fn frontend_delete(doh: *mut DohFrontend) {
 /// # Safety
 ///
 /// The given certificate must be a null-terminated UTF-8 encoded string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn frontend_set_certificate(
     doh: &mut DohFrontend,
     certificate: *const c_char,
@@ -116,7 +116,7 @@ pub unsafe extern "C" fn frontend_set_certificate(
 /// # Safety
 ///
 /// The given private key must be a null-terminated UTF-8 encoded string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn frontend_set_private_key(
     doh: &mut DohFrontend,
     private_key: *const c_char,
@@ -131,13 +131,13 @@ pub unsafe extern "C" fn frontend_set_private_key(
 
 /// Configures the `DohFrontend` not to process DoH queries until a given number of DoH queries
 /// are received. This function works even in the middle of the worker thread.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn frontend_set_delay_queries(doh: &mut DohFrontend, count: i32) -> bool {
     doh.set_delay_queries(count).or_else(logging_and_return_err).is_ok()
 }
 
 /// Configures the `DohFrontend` to use the given value for max_idle_timeout transport parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn frontend_set_max_idle_timeout(doh: &mut DohFrontend, value: u64) -> bool {
     doh.set_max_idle_timeout(value).or_else(logging_and_return_err).is_ok()
 }
@@ -147,20 +147,20 @@ pub extern "C" fn frontend_set_max_idle_timeout(doh: &mut DohFrontend, value: u6
 /// - initial_max_stream_data_bidi_local
 /// - initial_max_stream_data_bidi_remote
 /// - initial_max_stream_data_uni
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn frontend_set_max_buffer_size(doh: &mut DohFrontend, value: u64) -> bool {
     doh.set_max_buffer_size(value).or_else(logging_and_return_err).is_ok()
 }
 
 /// Configures the `DohFrontend` to use the given value for initial_max_streams_bidi transport
 /// parameter.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn frontend_set_max_streams_bidi(doh: &mut DohFrontend, value: u64) -> bool {
     doh.set_max_streams_bidi(value).or_else(logging_and_return_err).is_ok()
 }
 
 /// Sets the `DohFrontend` to block or unblock sending any data.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn frontend_block_sending(doh: &mut DohFrontend, block: bool) -> bool {
     doh.block_sending(block).or_else(logging_and_return_err).is_ok()
 }
@@ -168,13 +168,13 @@ pub extern "C" fn frontend_block_sending(doh: &mut DohFrontend, block: bool) -> 
 /// If this function is called, the `DohFrontend` will send RESET_STREAM frame as a response
 /// instead of a DoH answer on the stream |stream_id|. This will make the client fail to receive
 /// this DoH answer.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn frontend_set_reset_stream_id(doh: &mut DohFrontend, stream_id: u64) -> bool {
     doh.set_reset_stream_id(stream_id).or_else(logging_and_return_err).is_ok()
 }
 
 /// Gets the statistics of the `DohFrontend` and writes the result to |out|.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn frontend_stats(doh: &mut DohFrontend, out: &mut Stats) -> bool {
     doh.request_stats()
         .map(|stats| {
@@ -189,13 +189,13 @@ pub extern "C" fn frontend_stats(doh: &mut DohFrontend, out: &mut Stats) -> bool
 }
 
 /// Resets `queries_received` field of `Stats` owned by the `DohFrontend`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn frontend_stats_clear_queries(doh: &DohFrontend) -> bool {
     doh.stats_clear_queries().or_else(logging_and_return_err).is_ok()
 }
 
 /// Enable Rust debug logging.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn init_android_logger() {
     android_logger::init_once(
         android_logger::Config::default()
