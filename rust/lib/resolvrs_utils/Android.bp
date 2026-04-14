@@ -21,7 +21,7 @@ rust_library {
     crate_name: "resolvrs_utils",
     srcs: ["src/lib.rs"],
     rlibs: [
-        "libnix",
+        "libnix_0_29_0",
         "libtokio",
     ],
     apex_available: ["com.android.tethering"],
