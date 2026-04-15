@@ -1493,7 +1493,7 @@ ssize_t res_doh_send(ResState* statp, const Slice query, const Slice answer, int
     dnsQueryEvent->set_type(getQueryType(msg));
 
     auto dohServerAddr = privateDnsConfiguration.getDohServer(netId);
-    if (dohServerAddr.ok()) {
+    if (dohServerAddr.has_value()) {
         resolv_stats_add(netId, dohServerAddr.value(), dnsQueryEvent);
     }
 

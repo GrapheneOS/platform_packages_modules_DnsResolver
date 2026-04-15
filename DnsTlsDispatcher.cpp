@@ -233,7 +233,8 @@ DnsTlsTransport::Response DnsTlsDispatcher::query(const DnsTlsServer& server, un
                     netId, PrivateDnsConfiguration::ServerIdentity{server}, mark);
             LOG(WARNING) << "Requested validation for " << server.toString() << " with mark 0x"
                          << std::hex << mark << ", "
-                         << (result.ok() ? "succeeded" : "failed: " + result.error().message());
+                         << (result.has_value() ? "succeeded"
+                                                : "failed: " + result.error().message());
         }
 
         maybeCleanup(now);
