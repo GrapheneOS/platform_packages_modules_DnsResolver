@@ -139,7 +139,7 @@ base::Result<void> sendUdpQuery(netdutils::IPAddress ip, uint32_t mark,
             }
 
             buf.resize(resplen);
-            if (auto result = checkDnsResponse(buf); !result.ok()) {
+            if (auto result = checkDnsResponse(buf); !result.has_value()) {
                 return Errorf("checkDnsResponse failed: {}", result.error().message());
             }
 
@@ -289,7 +289,7 @@ bool DnsTlsTransport::validate(const DnsTlsServer& server, uint32_t mark) {
         return false;
     }
 
-    if (auto result = checkDnsResponse(r.response); !result.ok()) {
+    if (auto result = checkDnsResponse(r.response); !result.has_value()) {
         LOG(WARNING) << "checkDnsResponse failed: " << result.error().message();
         return false;
     }
@@ -322,7 +322,7 @@ bool DnsTlsTransport::validate(const DnsTlsServer& server, uint32_t mark) {
             netdutils::Stopwatch stopwatch;
             auto result = sendUdpQuery(server.addr().ip(), mark, query);
             udpProbeTimeUs = stopwatch.timeTakenUs();
-            udpProbeGotAnswer = result.ok();
+            udpProbeGotAnswer = result.has_value();
             LOG(INFO) << fmt::format("UDP probe for {} {}, took {:.3f}ms", server.toIpString(),
                                      (udpProbeGotAnswer ? "succeeded" : "failed"),
                                      udpProbeTimeUs / 1000.0);
@@ -344,7 +344,7 @@ bool DnsTlsTransport::validate(const DnsTlsServer& server, uint32_t mark) {
         if (r.code != Response::success) {
             LOG(WARNING) << "query failed";
         } else {
-            if (auto result = checkDnsResponse(r.response); !result.ok()) {
+            if (auto result = checkDnsResponse(r.response); !result.has_value()) {
                 LOG(WARNING) << "checkDnsResponse failed: " << result.error().message();
             } else {
                 dotProbeGotAnswer = true;

@@ -314,7 +314,7 @@ base::Result<void> PrivateDnsConfiguration::requestDotValidation(unsigned netId,
     }
 
     auto result = getDotServerLocked(identity, netId);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return result.error();
     }
 
@@ -342,7 +342,7 @@ void PrivateDnsConfiguration::startDotValidation(const ServerIdentity& identity,
     // the server is removed before the thread starts running.
     // TODO: consider moving these code to the thread.
     const auto result = getDotServerLocked(identity, netId);
-    if (!result.ok()) return;
+    if (!result.has_value()) return;
     DnsTlsServer server = *result.value();
 
     std::thread validate_thread([this, identity, server, netId, isRevalidation] {
@@ -494,7 +494,7 @@ bool PrivateDnsConfiguration::recordDotValidation(const ServerIdentity& identity
 void PrivateDnsConfiguration::updateServerState(const ServerIdentity& identity, Validation state,
                                                 uint32_t netId) {
     const auto result = getDotServerLocked(identity, netId);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         notifyValidationStateUpdate(identity.sockaddr, Validation::fail, netId);
         return;
     }
@@ -611,7 +611,7 @@ int PrivateDnsConfiguration::setDoh(int32_t netId, uint32_t mark,
     const std::vector<std::string> sortedServers = sortServers(servers);
 
     const auto& doh = makeDohIdentity(sortedServers, name, dohParams);
-    if (!doh.ok()) {
+    if (!doh.has_value()) {
         LOG(INFO) << __func__ << ": No suitable DoH server found";
         clearDoh(netId);
         return 0;
@@ -672,7 +672,7 @@ base::Result<PrivateDnsConfiguration::DohIdentity> PrivateDnsConfiguration::make
     if (!dohParams) {
         for (const auto& entry : mAvailableDoHProviders) {
             const auto& dohId = entry.getDohIdentity(servers, name);
-            if (!dohId.ok()) continue;
+            if (!dohId.has_value()) continue;
 
             // Since the DnsResolver is expected to be configured by the system server, add the
             // restriction to prevent ResolverTestProvider from being used other than testing.
