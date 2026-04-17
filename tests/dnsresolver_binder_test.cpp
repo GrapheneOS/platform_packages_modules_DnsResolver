@@ -630,19 +630,19 @@ static std::string getNetworkInterfaceNames(int netId, const std::vector<std::st
     for (const auto& line : lines) {
         // Find the beginning of the section for this netId.
         const std::string netIdMarker = "NetId: " + std::to_string(netId);
-        if (!foundNetId && !line.compare(0, netIdMarker.size(), netIdMarker)) {
+        if (!foundNetId && line == netIdMarker) {
             foundNetId = true;
             continue;
         }
 
         // A blank line terminates the section for this netId.
-        if (foundNetId && line.size() == 0) {
+        if (foundNetId && line.empty()) {
             foundNetId = false;
             break;
         }
 
         const std::string interfacesNamesPrefix = "  Interface names: ";
-        if (foundNetId && !line.compare(0, interfacesNamesPrefix.size(), interfacesNamesPrefix)) {
+        if (foundNetId && android::base::StartsWith(line, interfacesNamesPrefix)) {
             return line.substr(interfacesNamesPrefix.size());
         }
     }
