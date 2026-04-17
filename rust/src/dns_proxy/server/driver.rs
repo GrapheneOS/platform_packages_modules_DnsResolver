@@ -19,8 +19,9 @@
 use crate::dns_proxy::packet::DnsPacket;
 
 use super::{Command, NetworkContext, UpstreamConfig};
-use anyhow::bail;
+use anyhow::Context;
 use anyhow::Result;
+use nix::errno::Errno;
 use nix::libc::in6_pktinfo;
 use rand::rngs::ThreadRng;
 use socket2::Domain;
@@ -36,6 +37,28 @@ use tokio::task::JoinHandle;
 
 mod socket;
 use socket::UdpServerSocket;
+
+// NOTE: we can't use nix::sys::sock::getsockopt() because sockopt::Mark is not defined on Android.
+// Otherwise this function could be replaced with getsockopt(&stream, sockopt::Mark).
+fn get_mark<T: std::os::unix::io::AsRawFd>(stream: &T) -> std::result::Result<u32, Errno> {
+    type R = u32;
+    const EXPECTED_LEN: libc::socklen_t = std::mem::size_of::<R>() as libc::socklen_t;
+    let mut optval: R = 0;
+    let mut optlen = EXPECTED_LEN;
+    // SAFETY: We check for success after this call with Errno::result().
+    let res = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_MARK,
+            &mut optval as *mut R as *mut libc::c_void,
+            &mut optlen,
+        )
+    };
+    Errno::result(res)?;
+    debug_assert_eq!(optlen, EXPECTED_LEN);
+    Ok(optval)
+}
 
 struct UdpQueryTask {
     packet: DnsPacket,
@@ -85,18 +108,21 @@ pub struct Driver<T: NetworkContext> {
     rng: ThreadRng,
 }
 
+enum LoopStatus {
+    Continue,
+    Break,
+}
+
 impl<T: NetworkContext> Driver<T> {
     pub fn new(
         command_rx: mpsc::Receiver<Command>,
         udp_socket: std::net::UdpSocket,
         network_context: T,
-    ) -> Self {
-        // panic!() if UdpServerSocket cannot be created. This should never happen.
-        // TODO: consider returning Result instead.
-        let downstream_udp_socket = Arc::new(UdpServerSocket::new(udp_socket).unwrap());
+    ) -> Result<Self> {
+        let downstream_udp_socket = Arc::new(UdpServerSocket::new(udp_socket)?);
         let upstream_config_map = HashMap::new();
         let rng = rand::rng();
-        Self { command_rx, downstream_udp_socket, upstream_config_map, network_context, rng }
+        Ok(Self { command_rx, downstream_udp_socket, upstream_config_map, network_context, rng })
     }
 
     fn configure_forwarding(&mut self, ifindex: u32, uid: u32, netid: u32) -> Result<()> {
@@ -115,50 +141,38 @@ impl<T: NetworkContext> Driver<T> {
     // linux-like platforms. In particular, the Linux host vs Android variants are different for
     // some reason (i32 vs u32).
     #[allow(clippy::unnecessary_cast)]
-    fn forward_udp(&mut self, bytes: Vec<u8>, from: SocketAddrV6, pktinfo: in6_pktinfo) {
+    fn forward_udp(
+        &mut self,
+        bytes: Vec<u8>,
+        from: SocketAddrV6,
+        pktinfo: in6_pktinfo,
+    ) -> Result<()> {
         // Some "linux-like" architecture variants of the nix library define ipi6_ifindex as i32
         // requiring an explicit cast.
         let ifindex = pktinfo.ipi6_ifindex as u32;
-        let Some(upstream_config) = self.upstream_config_map.get(&ifindex) else {
-            // If forwarding is not configured for the given downstream ifindex,
-            // ignore the packet.
-            log::info!("DNS forwarding is not configured for downstream ifindex {ifindex}");
-            return;
-        };
+        let upstream_config = self.upstream_config_map.get(&ifindex).with_context(|| {
+            format!("DNS forwarding is not configured for downstream ifindex {ifindex}")
+        })?;
 
-        let Ok(packet) = DnsPacket::try_from(bytes) else {
-            // If the received packet is not a valid DnsPacket, ignore it.
-            log::debug!("Dropped non-DNS packet.");
-            return;
-        };
+        let packet = DnsPacket::try_from(bytes).context("not a DNS packet")?;
 
         let nameservers = self.network_context.get_name_servers(upstream_config);
         use rand::seq::IndexedRandom as _;
-        let Some(server) = nameservers.choose(&mut self.rng) else {
-            log::error!("No nameservers configured for network {upstream_config:?}");
-            return;
-        };
+        let server = nameservers.choose(&mut self.rng).with_context(|| {
+            format!("no nameservers configured for network {upstream_config:?}")
+        })?;
         let server_sock_addr = SocketAddr::new(*server, 53);
 
         // Create a sync socket and convert it to tokio::net::UdpSocket later, so this method does
         // not become async. Additonally, use socket2::Socket, because std::net::UdpSocket does not
         // support setting the mark.
-        let Ok(sock) = Socket::new(Domain::IPV6, Type::DGRAM.nonblocking().cloexec(), None) else {
-            // Failed to open socket. Ignore packet and return.
-            log::error!("Failed to open upstream socket. Dropped query.");
-            return;
-        };
+        let sock = Socket::new(Domain::IPV6, Type::DGRAM.nonblocking().cloexec(), None)
+            .context("failed to open upstream socket")?;
 
         let somark = self.network_context.get_dns_mark(upstream_config);
-        let Ok(_) = sock.set_mark(somark) else {
-            log::error!("Failed to set SO_MARK");
-            return;
-        };
+        sock.set_mark(somark).context("failed to set SO_MARK")?;
 
-        let Ok(_) = sock.connect(&server_sock_addr.into()) else {
-            log::error!("Failed to connect upstream socket. Dropped query.");
-            return;
-        };
+        sock.connect(&server_sock_addr.into()).context("failed to connect upstream socket")?;
 
         let upstream_socket = UdpSocket::from_std(sock.into()).unwrap();
         let downstream_socket = self.downstream_udp_socket.clone();
@@ -166,45 +180,45 @@ impl<T: NetworkContext> Driver<T> {
             UdpQueryTask::new(packet, upstream_socket, from, pktinfo, downstream_socket);
         // TODO: keep track of JoinHandles and abort running tasks when the driver exits.
         query_task.run();
+        Ok(())
     }
 
-    pub async fn drive(mut self) -> Result<()> {
-        loop {
-            self.drive_once().await?
-        }
+    pub async fn drive(mut self) {
+        while let LoopStatus::Continue = self.drive_once().await {}
     }
 
-    async fn drive_once(&mut self) -> Result<()> {
+    async fn drive_once(&mut self) -> LoopStatus {
         tokio::select! {
             res = self.command_rx.recv() => {
-                let command = match res {
-                    Some(cmd) => cmd,
-                    None => bail!("Death due command_tx dying."),
-                };
-                match command {
-                    Command::ConfigureForwarding { ifindex, uid, netid, status_tx } => {
-                        let res = self.configure_forwarding(ifindex, uid, netid);
-                        // Ignore the result of the send() operation as it returns Result<(), T>
-                        // and cannot be handled with `?`. However if it fails, it likely means the
-                        // reader end is dead, in which case command_rx.recv() will bail on the
-                        // next iteration of the loop.
-                        let _ = status_tx.send(res);
+                match res {
+                    Some(cmd) => {
+                        match cmd {
+                            Command::ConfigureForwarding { ifindex, uid, netid, status_tx } => {
+                                let res = self.configure_forwarding(ifindex, uid, netid);
+                                // Ignore the result of the send() operation as it returns
+                                // Result<(), T> and cannot be handled with `?`. However if it
+                                // fails, it likely means the reader end is dead, in which case
+                                // command_rx.recv() will bail on the next iteration of the loop.
+                                let _ = status_tx.send(res);
+                            }
+                            Command::StopForwarding { ifindex, status_tx } => {
+                                let res = self.stop_forwarding(ifindex);
+                                let _ = status_tx.send(res);
+                            }
+                        }
+                        LoopStatus::Continue
                     }
-                    Command::StopForwarding { ifindex, status_tx } => {
-                        let res = self.stop_forwarding(ifindex);
-                        let _ = status_tx.send(res);
-                    }
+                    None => LoopStatus::Break
                 }
-                Ok(())
             }
             res = self.downstream_udp_socket.recv_from_with_pktinfo() => {
                 match res {
-                    Ok((packet, from, pktinfo)) => self.forward_udp(packet, from, pktinfo),
-                    Err(e) => log::error!("Failed to recv packet from UDP socket: {}", e),
+                    Ok((packet, from, pktinfo)) => if let Err(e) = self.forward_udp(packet, from, pktinfo) {
+                        log::error!("UDP failure: {e}");
+                    },
+                    Err(e) => log::error!("Failed to recv UDP packet: {e}"),
                 }
-
-                // Do not stop driver on recv errors.
-                Ok(())
+                LoopStatus::Continue
             }
         }
     }
@@ -245,16 +259,15 @@ mod tests {
     #[tokio::test]
     async fn test_driver_new() {
         let (_command_tx, command_rx) = mpsc::channel(1);
-        let socket = std::net::UdpSocket::bind("[::]:0").unwrap();
-        let _driver = Driver::new(command_rx, socket, MockNetworkContext::new());
+        let udp_socket = std::net::UdpSocket::bind("[::]:0").unwrap();
+        assert!(Driver::new(command_rx, udp_socket, MockNetworkContext::new()).is_ok());
     }
 
     #[tokio::test]
-    #[should_panic]
     async fn test_driver_new_panic() {
         let (_command_tx, command_rx) = mpsc::channel(1);
-        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        let _driver = Driver::new(command_rx, socket, MockNetworkContext::new());
+        let udp_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        assert!(Driver::new(command_rx, udp_socket, MockNetworkContext::new()).is_err());
     }
 
     #[tokio::test]
