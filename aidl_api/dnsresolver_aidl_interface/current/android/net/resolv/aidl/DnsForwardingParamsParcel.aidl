@@ -17,7 +17,10 @@
 // later when a module using the interface is updated, e.g., Mainline modules.
 
 package android.net.resolv.aidl;
-/* @hide */
+/**
+ * @hide
+ * @deprecated Use {@link android.net.resolv.unstable.DnsForwardingParamsParcel} instead.
+ */
 @JavaDerive(equals=true, toString=true)
 parcelable DnsForwardingParamsParcel {
   int netId;

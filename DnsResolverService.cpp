@@ -29,10 +29,12 @@
 #include <private/android_filesystem_config.h>  // AID_SYSTEM
 
 #include "DnsResolver.h"
+#include "DnsResolverUnstableService.h"
 #include "Experiments.h"
 #include "NetdPermissions.h"  // PERM_*
 #include "PrivateDnsConfiguration.h"
 #include "ResolverEventReporter.h"
+#include "binder_util.h"
 #include "resolv_cache.h"
 
 using aidl::android::net::ResolverOptionsParcel;
@@ -60,14 +62,6 @@ namespace {
 
 #define ENFORCE_NETWORK_STACK_PERMISSIONS() \
     ENFORCE_ANY_PERMISSION(PERM_NETWORK_STACK, PERM_MAINLINE_NETWORK_STACK)
-
-inline ::ndk::ScopedAStatus statusFromErrcode(int ret) {
-    if (ret) {
-        return ::ndk::ScopedAStatus(
-                AStatus_fromServiceSpecificErrorWithMessage(-ret, strerror(-ret)));
-    }
-    return ::ndk::ScopedAStatus(AStatus_newOk());
-}
 
 }  // namespace
 
@@ -316,19 +310,30 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
     return statusFromErrcode(res);
 }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 ::ndk::ScopedAStatus DnsResolverService::setDnsForwarding(
         int32_t ifindex, const std::optional<DnsForwardingParamsParcel>& forwardingParams) {
-    ENFORCE_NETWORK_STACK_PERMISSIONS();
+    UNUSED(ifindex);
+    UNUSED(forwardingParams);
+    return ::ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+#pragma clang diagnostic pop
 
-    int res;
-    if (forwardingParams.has_value()) {
-        const auto& params = forwardingParams.value();
-        res = gDnsResolv->resolverCtrl.configureDnsForwarding(ifindex, params.netId, params.uid);
-    } else {
-        res = gDnsResolv->resolverCtrl.stopDnsForwarding(ifindex);
+::ndk::ScopedAStatus DnsResolverService::getUnstableInterface(::ndk::SpAIBinder* _aidl_return) {
+    ENFORCE_ANY_PERMISSION(PERM_MAINLINE_NETWORK_STACK);
+
+    if (mHasExposedUnstableInterface.exchange(true)) {
+        return ::ndk::ScopedAStatus::fromExceptionCodeWithMessage(
+                EX_UNSUPPORTED_OPERATION,
+                "Usage of getUnstableInterface() is reserved by com.android.tethering module");
     }
 
-    return statusFromErrcode(res);
+    static std::shared_ptr<DnsResolverUnstableService> unstableService =
+            ::ndk::SharedRefBase::make<DnsResolverUnstableService>();
+    *_aidl_return = unstableService->asBinder();
+
+    return ::ndk::ScopedAStatus::ok();
 }
 
 }  // namespace net
