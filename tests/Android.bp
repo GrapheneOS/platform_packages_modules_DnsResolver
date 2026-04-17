@@ -498,8 +498,7 @@ cc_fuzz {
     },
     fuzz_config: {
         cc: [
-            "smoreland@google.com",
-            "waghpawan@google.com",
+            "devinmoore@google.com",
         ],
         // Adds bugs to hotlist "AIDL fuzzer bugs" on buganizer
         hotlists: ["4637097"],
