@@ -70,6 +70,7 @@ pub struct Network {
     info: ServerInfo,
     status_rx: watch::Receiver<Status>,
     command_tx: mpsc::Sender<Command>,
+    join_handle: task::JoinHandle<Result<()>>,
 }
 
 impl Network {
@@ -81,8 +82,8 @@ impl Network {
     ) -> Result<Network> {
         let (driver, command_tx, status_rx) =
             Driver::new(info.clone(), config, validation, tagger).await?;
-        task::spawn(driver.drive());
-        Ok(Network { info, command_tx, status_rx })
+        let join_handle = task::spawn(driver.drive());
+        Ok(Network { info, command_tx, status_rx, join_handle })
     }
 
     pub async fn probe(&mut self, timeout: Duration) -> Result<()> {
@@ -113,5 +114,11 @@ impl Network {
 
     pub fn get_info(&self) -> &ServerInfo {
         &self.info
+    }
+}
+
+impl Drop for Network {
+    fn drop(&mut self) {
+        self.join_handle.abort();
     }
 }
