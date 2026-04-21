@@ -429,6 +429,10 @@ TEST_P(TransportParameterizedTest, GetAddrInfo) {
     // Have the test independent of the number of sent queries in private DNS validation, because
     // the DnsResolver can send either 1 or 2 queries in DoT validation.
     if (testParamHasDoh()) {
+        for (int i = 0; i < 25; ++i) {
+            if (doh.queries() >= 1) break;
+            sleep_for(milliseconds(200));
+        }
         doh.clearQueries();
     }
     if (testParamHasDot()) {
