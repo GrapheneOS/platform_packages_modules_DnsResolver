@@ -470,17 +470,6 @@ impl H3Driver {
         Ok(())
     }
 
-    fn discard_datagram(&mut self, _flow_id: u64) -> Result<()> {
-        loop {
-            match self.h3_conn.recv_dgram(&mut self.driver.quiche_conn, self.driver.buffer.as_mut())
-            {
-                Err(h3::Error::Done) => return Ok(()),
-                Err(e) => return Err(e.into()),
-                _ => (),
-            }
-        }
-    }
-
     async fn flush_h3(&mut self) -> Result<()> {
         loop {
             match self.h3_conn.poll(&mut self.driver.quiche_conn) {
@@ -496,7 +485,7 @@ impl H3Driver {
             warn!("Received event {event:?} for stream_id {stream_id} without a request.");
         }
         match event {
-            h3::Event::Headers { list, has_body } => {
+            h3::Event::Headers { list, more_frames } => {
                 debug!(
                     "process_h3_event: h3::Event::Headers on stream ID {}, network {}",
                     stream_id, self.driver.net_id
@@ -505,7 +494,7 @@ impl H3Driver {
                 if self.streams.insert(stream_id, stream).is_some() {
                     warn!("Re-using stream ID {stream_id} before it was completed.")
                 }
-                if !has_body {
+                if !more_frames {
                     self.respond(stream_id);
                 }
             }
@@ -532,12 +521,6 @@ impl H3Driver {
                     stream.error = Some(e)
                 }
                 self.respond(stream_id);
-            }
-            h3::Event::Datagram => {
-                warn!("Unexpected Datagram received");
-                // We don't care if something went wrong with the datagram, we didn't
-                // want it anyways.
-                let _ = self.discard_datagram(stream_id);
             }
             h3::Event::PriorityUpdate => {
                 debug!(
