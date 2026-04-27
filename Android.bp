@@ -53,12 +53,13 @@ cc_library_headers {
     ],
 }
 
-dnsresolver_aidl_interface_lateststable_version = "V17"
+dnsresolver_aidl_interface_lateststable_version = "V18"
 
 cc_library_static {
     name: "dnsresolver_aidl_interface-lateststable-ndk",
     whole_static_libs: [
         "dnsresolver_aidl_interface-" + dnsresolver_aidl_interface_lateststable_version + "-ndk",
+        "dnsresolver_unstable_aidl_interface-ndk",
     ],
     apex_available: ["com.android.tethering"],
     min_sdk_version: "apex_inherit",
@@ -165,10 +166,34 @@ aidl_interface {
             version: "17",
             imports: ["netd_event_listener_interface-V1"],
         },
+        {
+            version: "18",
+            imports: ["netd_event_listener_interface-V1"],
+        },
 
     ],
     frozen: true,
 
+}
+
+aidl_interface {
+    name: "dnsresolver_unstable_aidl_interface",
+    unstable: true,
+    local_include_dir: "binder",
+    srcs: [
+        "binder/android/net/resolv/unstable/**/*.aidl",
+    ],
+    backend: {
+        java: {
+            apex_available: ["com.android.tethering"],
+            min_sdk_version: "31",
+        },
+        ndk: {
+            gen_log: true,
+            apex_available: ["com.android.tethering"],
+            min_sdk_version: "31",
+        },
+    },
 }
 
 filegroup {
@@ -278,6 +303,7 @@ cc_library {
         "DnsProxy.cpp",
         "DnsResolver.cpp",
         "DnsResolverService.cpp",
+        "DnsResolverUnstableService.cpp",
         "DnsStats.cpp",
         "DnsTlsDispatcher.cpp",
         "DnsTlsQueryMap.cpp",
