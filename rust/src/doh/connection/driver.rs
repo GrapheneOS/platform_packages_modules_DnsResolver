@@ -56,7 +56,11 @@ pub struct HandshakeInfo {
     pub recv_bytes: u64,
     pub elapsed: u128,
     pub quic_version: u32,
+    // TODO(exv): remove this allow(unused) once I can properly fix these warnings.
+    #[allow(unused)]
     pub network_type: u32,
+    // TODO(exv): remove this allow(unused) once I can properly fix these warnings.
+    #[allow(unused)]
     pub private_dns_mode: u32,
     pub session_hit_checker: bool,
 }
