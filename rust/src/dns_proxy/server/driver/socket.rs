@@ -33,6 +33,7 @@ use std::io::IoSlice;
 use std::io::IoSliceMut;
 use std::net::Ipv6Addr;
 use std::net::SocketAddrV6;
+use std::ops::DerefMut;
 use tokio::net::UdpSocket;
 
 /// A UDP socket that can receive packets with their destination interface index.
@@ -179,7 +180,8 @@ impl UdpSocketExt for UdpSocket {
     {
         self.try_io(tokio::io::Interest::READABLE, || {
             use std::os::fd::AsRawFd as _;
-            recvmsg(self.as_raw_fd(), iov, cmsg_buf, flags).map_err(std::io::Error::from)
+            recvmsg(self.as_raw_fd(), iov, cmsg_buf.map(|v| v.deref_mut()), flags)
+                .map_err(std::io::Error::from)
         })
     }
 
