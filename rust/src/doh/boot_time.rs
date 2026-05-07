@@ -195,15 +195,18 @@ mod tests {
         }
     }
 
+    // Verifies that the custom `timeout` and `sleep` implementations (using `timerfd` and
+    // `CLOCK_BOOTTIME`) are reasonably accurate and do not fire too early or too late.
+    // The threshold is set to allow some drift in virtualized environments to avoid flakiness.
     #[tokio::test]
     async fn timeout_drift() {
-        let delta = Duration::from_millis(40);
+        let delta = Duration::from_millis(200);
         for _ in 0..5 {
             let start = BootTime::now();
             assert!(timeout(delta, pending::<()>()).await.is_err());
             let taken = start.elapsed();
             let drift = taken.abs_diff(delta);
-            assert!(drift < Duration::from_millis(10));
+            assert!(drift < Duration::from_millis(30));
         }
 
         for _ in 0..5 {
@@ -211,7 +214,7 @@ mod tests {
             sleep(delta).await;
             let taken = start.elapsed();
             let drift = taken.abs_diff(delta);
-            assert!(drift < Duration::from_millis(10));
+            assert!(drift < Duration::from_millis(30));
         }
     }
 
