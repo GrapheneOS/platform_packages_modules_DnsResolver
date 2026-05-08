@@ -19,7 +19,7 @@ rust_ffi_static {
         "liblog_rust",
         "libandroid_logger",
         "libanyhow",
-        "libquiche",
+        "libquiche-0.17",
         "libtokio",
         "libbase64_rust",
     ],
