@@ -47,7 +47,7 @@ rust_defaults {
         "libcommand_fds",
         "libfutures",
         "liblog_rust",
-        "libnix_0_29_0",
+        "libnix",
         "libnum_enum",
         "librand",
         "libsocket2",

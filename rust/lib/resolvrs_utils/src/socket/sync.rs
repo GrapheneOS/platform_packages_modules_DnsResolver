@@ -60,13 +60,13 @@ pub struct UnixSeqpacket {
 
 impl UnixSeqpacket {
     pub fn set_nonblocking(&self, nonblocking: bool) -> Result<()> {
-        let mut flags = OFlag::from_bits_truncate(fcntl(self.fd.as_raw_fd(), FcntlArg::F_GETFL)?);
+        let mut flags = OFlag::from_bits_truncate(fcntl(&self.fd, FcntlArg::F_GETFL)?);
         if nonblocking {
             flags.insert(OFlag::O_NONBLOCK)
         } else {
             flags.remove(OFlag::O_NONBLOCK)
         }
-        fcntl(self.fd.as_raw_fd(), FcntlArg::F_SETFL(flags))?;
+        fcntl(&self.fd, FcntlArg::F_SETFL(flags))?;
         Ok(())
     }
 
