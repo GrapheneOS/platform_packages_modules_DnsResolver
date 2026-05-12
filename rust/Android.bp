@@ -74,7 +74,7 @@ rust_ffi_static {
     prefer_rlib: true,
     rlibs: [
         "libcxx",
-        "libquiche",
+        "libquiche-0.17",
     ],
     apex_available: ["com.android.tethering"],
     min_sdk_version: "apex_inherit",
@@ -107,7 +107,7 @@ rust_ffi_static {
     prefer_rlib: true,
     rlibs: [
         "libcxx",
-        "libquiche_static",
+        "libquiche_static-0.17",
     ],
     shared_libs: [
         "libstatssocket",
@@ -125,7 +125,7 @@ rust_test {
     test_suites: ["general-tests"],
 
     rlibs: [
-        "libquiche_static",
+        "libquiche_static-0.17",
         "libmockall",
     ],
     shared_libs: ["libc++"],
