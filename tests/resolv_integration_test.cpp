@@ -57,6 +57,7 @@
 
 #include <DnsProxydProtocol.h>  // NETID_USE_LOCAL_NAMESERVERS
 #include <aidl/android/net/IDnsResolver.h>
+#include <aidl/android/net/resolv/unstable/IDnsResolverUnstable.h>
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
 #include <bpf/BpfUtils.h>
@@ -233,9 +234,12 @@ class ResolverTest : public NetNativeTestBase {
         SetMdnsRoute();
         mIsResolverOptionIPCSupported =
                 DnsResponderClient::isRemoteVersionSupported(mDnsClient.resolvService(), 9);
+        mDnsClient.resolvUnstableService()->forceUnbindProxy();
     }
 
     void TearDown() {
+        // Restore DNS proxy which was killed in SetUp().
+        mDnsClient.resolvUnstableService()->forceBindProxy();
         // Ensure the dump works at the end of each test.
         DumpResolverService();
         RemoveMdnsRoute();

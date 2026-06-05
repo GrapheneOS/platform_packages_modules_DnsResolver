@@ -219,6 +219,7 @@ cc_test {
     ],
     static_libs: [
         "dnsresolver_aidl_interface-lateststable-ndk",
+        "dnsresolver_unstable_aidl_interface-ndk",
         "libconnectivity_native_test_utils",
         "libcrypto_static",
         "libcutils",

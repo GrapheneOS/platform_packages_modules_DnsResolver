@@ -89,7 +89,7 @@ class DnsResolverService : public aidl::android::net::BnDnsResolver {
     // TODO: Remove below items after libbiner_ndk supports check_permission.
     ::ndk::ScopedAStatus checkAnyPermission(const std::vector<const char*>& permissions);
 
-    std::atomic<bool> mHasExposedUnstableInterface = false;
+    std::atomic<bool> mUnstableInterfaceExposedToSystem = false;
 };
 
 }  // namespace net

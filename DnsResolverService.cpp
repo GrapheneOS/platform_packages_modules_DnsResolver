@@ -36,6 +36,7 @@
 #include "ResolverEventReporter.h"
 #include "binder_util.h"
 #include "resolv_cache.h"
+#include "util.h"
 
 using aidl::android::net::ResolverOptionsParcel;
 using aidl::android::net::ResolverParamsParcel;
@@ -321,9 +322,15 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 #pragma clang diagnostic pop
 
 ::ndk::ScopedAStatus DnsResolverService::getUnstableInterface(::ndk::SpAIBinder* _aidl_return) {
-    ENFORCE_ANY_PERMISSION(PERM_MAINLINE_NETWORK_STACK);
+    uid_t uid = AIBinder_getCallingUid();
 
-    if (mHasExposedUnstableInterface.exchange(true)) {
+    // HACK: Allow tests running as root to call this function.
+    const bool isDebuggableAndRoot = (uid == AID_ROOT) && isDebuggable();
+    const bool isFirstSystemCaller =
+            (uid == AID_SYSTEM) && !mUnstableInterfaceExposedToSystem.exchange(true);
+    const bool isNetworkStack = (uid == AID_NETWORK_STACK);
+
+    if (!isNetworkStack && !isFirstSystemCaller && !isDebuggableAndRoot) {
         return ::ndk::ScopedAStatus::fromExceptionCodeWithMessage(
                 EX_UNSUPPORTED_OPERATION,
                 "Usage of getUnstableInterface() is reserved by com.android.tethering module");

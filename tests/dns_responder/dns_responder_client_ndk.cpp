@@ -222,6 +222,15 @@ void DnsResponderClient::SetUp() {
                    << getuid();
     }
 
+    ::ndk::SpAIBinder unstableBinder;
+    if (mDnsResolvSrv->getUnstableInterface(&unstableBinder).isOk()) {
+        mDnsResolvUnstableSrv =
+                aidl::android::net::resolv::unstable::IDnsResolverUnstable::fromBinder(
+                        unstableBinder);
+    } else {
+        LOG(FATAL) << "Can't get unstable interface from dnsresolver. uid=" << getuid();
+    }
+
     // Ensure resolutions go via proxy.
     setenv(ANDROID_DNS_MODE, "", 1);
     SetupOemNetwork(TEST_NETID);
