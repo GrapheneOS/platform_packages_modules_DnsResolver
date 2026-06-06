@@ -45,8 +45,7 @@ cc_library_headers {
 
 cc_library_headers {
     name: "dnsproxyd_protocol_headers",
-    sdk_version: "30",
-    min_sdk_version: "30",
+    min_sdk_version: "apex_inherit",
     export_include_dirs: ["include/dnsproxyd_protocol"],
     apex_available: [
         "//apex_available:platform",
@@ -54,17 +53,16 @@ cc_library_headers {
     ],
 }
 
-dnsresolver_aidl_interface_lateststable_version = "V17"
+dnsresolver_aidl_interface_lateststable_version = "V18"
 
 cc_library_static {
     name: "dnsresolver_aidl_interface-lateststable-ndk",
     whole_static_libs: [
         "dnsresolver_aidl_interface-" + dnsresolver_aidl_interface_lateststable_version + "-ndk",
+        "dnsresolver_unstable_aidl_interface-ndk",
     ],
-    apex_available: [
-        "com.android.resolv",
-    ],
-    min_sdk_version: "30",
+    apex_available: ["com.android.tethering"],
+    min_sdk_version: "apex_inherit",
 }
 
 aidl_interface {
@@ -87,14 +85,12 @@ aidl_interface {
                 "com.android.tethering",
                 "com.android.wifi",
             ],
-            min_sdk_version: "30",
+            min_sdk_version: "31",
         },
         ndk: {
             gen_log: true,
-            apex_available: [
-                "com.android.resolv",
-            ],
-            min_sdk_version: "30",
+            apex_available: ["com.android.tethering"],
+            min_sdk_version: "31",
         },
     },
 
@@ -170,10 +166,34 @@ aidl_interface {
             version: "17",
             imports: ["netd_event_listener_interface-V1"],
         },
+        {
+            version: "18",
+            imports: ["netd_event_listener_interface-V1"],
+        },
 
     ],
     frozen: true,
 
+}
+
+aidl_interface {
+    name: "dnsresolver_unstable_aidl_interface",
+    unstable: true,
+    local_include_dir: "binder",
+    srcs: [
+        "binder/android/net/resolv/unstable/**/*.aidl",
+    ],
+    backend: {
+        java: {
+            apex_available: ["com.android.tethering"],
+            min_sdk_version: "31",
+        },
+        ndk: {
+            gen_log: true,
+            apex_available: ["com.android.tethering"],
+            min_sdk_version: "31",
+        },
+    },
 }
 
 filegroup {
@@ -201,7 +221,7 @@ cc_defaults {
     shared_libs: [
         "liblog",
     ],
-    min_sdk_version: "30",
+    min_sdk_version: "apex_inherit",
 }
 
 cc_defaults {
@@ -260,13 +280,12 @@ cc_library {
         ],
         symbol_file: "libnetd_resolv.map.txt",
     },
-    defaults: ["netd_defaults"],
-    generated_headers: [
-        "cxx-bridge-header",
-        "libdns_proxy_cxx_bridge_header",
+    defaults: [
+        "libresolvrs_ffi_defaults",
+        "netd_defaults",
     ],
-    generated_sources: ["libdns_proxy_cxx_bridge_source"],
     srcs: [
+        "addrlabel.cpp",
         "getaddrinfo.cpp",
         "gethnamaddr.cpp",
         "sethostent.cpp",
@@ -284,6 +303,7 @@ cc_library {
         "DnsProxy.cpp",
         "DnsResolver.cpp",
         "DnsResolverService.cpp",
+        "DnsResolverUnstableService.cpp",
         "DnsStats.cpp",
         "DnsTlsDispatcher.cpp",
         "DnsTlsQueryMap.cpp",
@@ -295,17 +315,13 @@ cc_library {
         "PrivateDnsConfiguration.cpp",
         "ResolverController.cpp",
         "ResolverEventReporter.cpp",
-        "dns_proxy/net_context_client.cpp",
+        "rust/src/dns_proxy/net_context_client.cpp",
     ],
+    stl: "libc++",
     // Link most things statically to minimize our dependence on system ABIs.
-    stl: "libc++_static",
     static_libs: [
         "dnsresolver_aidl_interface-lateststable-ndk",
-        "libbase",
-        "libcutils",
-        "libnetdutils",
-        "libdns_proxy_ffi",
-        "libdoh_ffi",
+        "libdns_helper",
         "libmodules-utils-build",
         "libprotobuf-cpp-lite",
         "libstatslog_resolv",
@@ -324,16 +340,17 @@ cc_library {
     // protocol to logd implemented in the library isn't guaranteed to be
     // stable. See b/151051671
     shared_libs: [
+        "libbase",
         "libbinder_ndk",
         "libcrypto",
+        "libcutils",
         "liblog", //Used by libstatslog_resolv
+        "libnetdutils",
         "libssl",
         "libstatssocket",
     ],
-    runtime_libs: [
-        "libcom.android.tethering.dns_helper",
-    ],
     header_libs: [
+        "bpf_headers",
         "libnetdbinder_utils_headers",
     ],
     export_include_dirs: ["include"],
@@ -352,8 +369,8 @@ cc_library {
     sanitize: {
         cfi: true,
     },
-    apex_available: ["com.android.resolv"],
-    min_sdk_version: "30",
+    apex_available: ["com.android.tethering"],
+    min_sdk_version: "apex_inherit",
 }
 
 cc_library_static {
@@ -366,15 +383,15 @@ cc_library_static {
     srcs: [
         "stats.proto",
     ],
-    apex_available: ["com.android.resolv"],
-    min_sdk_version: "30",
+    apex_available: ["com.android.tethering"],
+    min_sdk_version: "apex_inherit",
 }
 
 genrule {
     name: "statslog_resolv.h",
     tools: ["stats-log-api-gen"],
     cmd: "$(location stats-log-api-gen) --header $(genDir)/statslog_resolv.h --module resolv" +
-        " --namespace android,net,stats --minApiLevel 30",
+        " --namespace android,net,stats --minApiLevel 31",
     out: [
         "statslog_resolv.h",
     ],
@@ -384,7 +401,7 @@ genrule {
     name: "statslog_resolv.cpp",
     tools: ["stats-log-api-gen"],
     cmd: "$(location stats-log-api-gen) --cpp $(genDir)/statslog_resolv.cpp --module resolv" +
-        " --namespace android,net,stats --importHeader statslog_resolv.h --minApiLevel 30",
+        " --namespace android,net,stats --importHeader statslog_resolv.h --minApiLevel 31",
     out: [
         "statslog_resolv.cpp",
     ],
@@ -396,14 +413,12 @@ cc_library_static {
     generated_headers: ["statslog_resolv.h"],
     defaults: ["netd_defaults"],
     export_generated_headers: ["statslog_resolv.h"],
-    static_libs: [
-        "libcutils",
-    ],
     shared_libs: [
+        "libcutils",
         "libstatssocket",
     ],
-    apex_available: ["com.android.resolv"],
-    min_sdk_version: "30",
+    apex_available: ["com.android.tethering"],
+    min_sdk_version: "apex_inherit",
 }
 
 filegroup {
@@ -429,175 +444,4 @@ filegroup {
         "OperationLimiterTest.cpp",
         "PrivateDnsConfigurationTest.cpp",
     ],
-}
-
-doh_rust_deps = [
-    "libandroid_logger",
-    "libanyhow",
-    "libbase64_rust",
-    "libfutures",
-    "liblibc",
-    "liblog_rust",
-    "libring",
-    "libstatslog_dns_resolver_rust",
-    "libthiserror",
-    "libtokio",
-    "liburl",
-]
-
-rust_ffi_static {
-    name: "libdoh_ffi",
-    crate_name: "doh",
-    srcs: ["doh/doh.rs"],
-    edition: "2018",
-
-    rlibs: doh_rust_deps + ["libquiche"],
-    prefer_rlib: true,
-
-    shared_libs: [
-        "libcrypto",
-        "libssl",
-    ],
-
-    apex_available: [
-        "//apex_available:platform", // Needed by doh_ffi_test
-        "com.android.resolv",
-    ],
-    min_sdk_version: "30",
-}
-
-rust_test {
-    name: "doh_unit_test",
-    crate_name: "doh",
-    srcs: ["doh/doh.rs"],
-    edition: "2018",
-    test_suites: ["general-tests"],
-    auto_gen_config: true,
-    rustlibs: doh_rust_deps + ["libquiche_static"],
-    min_sdk_version: "30",
-    shared_libs: ["libc++"],
-}
-
-// It's required by unit tests.
-rust_ffi_static {
-    name: "libdoh_ffi_for_test",
-    crate_name: "doh",
-    srcs: ["doh/doh.rs"],
-    edition: "2018",
-
-    rlibs: doh_rust_deps + ["libquiche_static"],
-    prefer_rlib: true,
-
-    shared_libs: [
-        "libstatssocket",
-    ],
-
-    // TODO(b/194022174), for unit tests to run on the Android 10 platform,
-    // libunwind must be statically linked.
-    whole_static_libs: ["libunwind"],
-    apex_available: [
-        "//apex_available:platform", // Needed by doh_ffi_test
-        "com.android.resolv",
-    ],
-    min_sdk_version: "30",
-}
-
-rust_ffi_static {
-    // Combines libdoh_frontend_ffi and libdoh_ffi for fuzzing test.
-    // Includes multiple static rust libraries will cause duplicate symbol error.
-    name: "libdoh_fuzz_ffi",
-    crate_name: "doh_fuzz_ffi",
-    srcs: [
-        "doh/doh_test_superset_for_fuzzer.rs",
-    ],
-    edition: "2018",
-
-    rlibs: [
-        "libandroid_logger",
-        "libanyhow",
-        "libbase64_rust",
-        "libfutures",
-        "liblibc",
-        "liblog_rust",
-        "libquiche_static",
-        "libring",
-        "libstatslog_dns_resolver_rust",
-        "libthiserror",
-        "libtokio",
-        "liburl",
-    ],
-
-    whole_static_libs: ["libunwind"],
-}
-
-rust_defaults {
-    name: "libdns_proxy_defaults",
-    rlibs: [
-        "libanyhow",
-        "libbytes",
-        "libfutures",
-        "liblog_rust",
-        "libnix",
-        "libnum_enum",
-        "librand",
-        "libsocket2",
-        "libthiserror",
-        "libtokio",
-    ],
-    proc_macros: [
-        "libasync_trait",
-    ],
-}
-
-genrule {
-    name: "libdns_proxy_cxx_bridge_header",
-    tools: ["cxxbridge"],
-    cmd: "$(location cxxbridge) $(in) --header >> $(out)",
-    srcs: ["dns_proxy/ffi.rs"],
-    out: ["dns_proxy_cxx_bridge.rs.h"],
-}
-
-genrule {
-    name: "libdns_proxy_cxx_bridge_source",
-    tools: ["cxxbridge"],
-    cmd: "$(location cxxbridge) $(in) >> $(out)",
-    srcs: ["dns_proxy/ffi.rs"],
-    out: ["dns_proxy_cxx_bridge.rs.cpp"],
-}
-
-rust_ffi_static {
-    name: "libdns_proxy_ffi",
-    crate_name: "dns_proxy",
-    srcs: ["dns_proxy/lib.rs"],
-    edition: "2021",
-
-    defaults: ["libdns_proxy_defaults"],
-    features: [
-        "android-ffi",
-    ],
-    rlibs: [
-        "libandroid_logger",
-        "libcxx",
-    ],
-    prefer_rlib: true,
-
-    apex_available: [
-        "com.android.resolv",
-    ],
-    min_sdk_version: "30",
-}
-
-rust_test {
-    name: "libdns_proxy_host_tests",
-    srcs: ["dns_proxy/lib.rs"],
-    edition: "2021",
-    device_supported: false,
-    host_supported: true,
-    defaults: ["libdns_proxy_defaults"],
-    rlibs: [
-        "libmockall",
-    ],
-    test_options: {
-        unit_test: true,
-    },
 }

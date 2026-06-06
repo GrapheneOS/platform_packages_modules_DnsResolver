@@ -243,14 +243,23 @@ android::net::NsType getQueryType(std::span<const uint8_t> msg);
 android::net::IpVersion ipFamilyToIPVersion(int ipFamily);
 
 inline void resolv_tag_socket(int sock, uid_t uid, pid_t pid) {
-    // This is effectively equivalent to testing for R+
-    if (android::net::gResNetdCallbacks.tagSocket != nullptr) {
-        if (int err = android::net::gResNetdCallbacks.tagSocket(sock, TAG_SYSTEM_DNS, uid, pid)) {
-            LOG(WARNING) << "Failed to tag socket: " << strerror(-err);
-        }
+    if (int err = android::net::gResNetdCallbacks.tagSocket(sock, TAG_SYSTEM_DNS, uid, pid)) {
+        LOG(WARNING) << "Failed to tag socket: " << strerror(-err);
     }
 
     if (fchown(sock, uid, -1) == -1) {
         PLOG(WARNING) << "Failed to chown socket";
     }
 }
+
+struct addrinfo_sort_elem {
+    struct addrinfo* ai;
+    int has_src_addr;
+    sockaddr_union src_addr;
+    int scope_src, scope_dst;
+    int label_src, label_dst;
+    int precedence;
+    int original_order;
+};
+
+void rfc6724_sort_array(addrinfo_sort_elem* elems, int nelem);

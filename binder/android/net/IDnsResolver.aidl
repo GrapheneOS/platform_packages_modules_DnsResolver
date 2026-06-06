@@ -22,7 +22,7 @@ import android.net.metrics.INetdEventListener;
 import android.net.resolv.aidl.DnsForwardingParamsParcel;
 import android.net.resolv.aidl.IDnsResolverUnsolicitedEventListener;
 
-/** {@hide} */
+/** @hide */
 interface IDnsResolver {
     /**
      * Returns true if the service is responding.
@@ -264,15 +264,15 @@ interface IDnsResolver {
     void setAllowBypassPrivateDnsOnNetwork(int netId, int uid, boolean allowed);
 
     /**
-    *  Sets DNS forwarding from a downstream interface with the specified parameters. Repeated calls
-    *  on the same interface will update its upstream configuration with new parameters. When a null
-    *  upstream parameter is passed, the forwarding on the downstream interface is stopped.
-    *
-    *  @param downstreamIfIndex the interface index of the interface of the downstream network.
-    *  @param upstreamParams the parameter of the upstream for sending DNS queries.
-    *  @throws ServiceSpecificException in case of failure, with an error code corresponding to the
-    *          unix errno or a specific value defined for each error variant.
-    */
+     * @hide
+     * @deprecated Use {@link #getUnstableInterface()} instead. */
     void setDnsForwarding(
             int downstreamIfIndex, in @nullable DnsForwardingParamsParcel upstreamParams);
+
+    /**
+     * Get unstable, unversioned interface reserved for use in the com.android.tethering module.
+     *
+     * @throws UnsupportedOperationException if called outside of the com.android.tethering module.
+     */
+    IBinder getUnstableInterface();
 }

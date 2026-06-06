@@ -28,22 +28,20 @@
 #include "res_debug.h"
 #include "util.h"
 
+// Due to CFI and support for older Android OS versions, you likely cannot
+// ever change the signature of this function - that means you also cannot
+// extend the ResolverNetdCallbacks structure.
+//
+// If you want to extend it you likely need to embed it in a larger struct,
+// pass a pointer to the embedded struct (so types match) and then cast
+// back (in an api check protected if statement within)
 bool resolv_init(const ResolverNetdCallbacks* callbacks) {
     android::base::InitLogging(/*argv=*/nullptr);
     LOG(INFO) << __func__ << ": Initializing resolver";
     const bool isDebug = isDebuggable();
     resolv_set_log_severity(isDebug ? android::base::INFO : android::base::WARNING);
     doh_init_logger(isDebug ? DOH_LOG_LEVEL_INFO : DOH_LOG_LEVEL_WARN);
-    using android::net::gApiLevel;
-    gApiLevel = getApiLevel();
-    using android::net::gResNetdCallbacks;
-    gResNetdCallbacks.check_calling_permission = callbacks->check_calling_permission;
-    gResNetdCallbacks.get_network_context = callbacks->get_network_context;
-    gResNetdCallbacks.log = callbacks->log;
-    if (gApiLevel >= 30) {
-        gResNetdCallbacks.tagSocket = callbacks->tagSocket;
-        gResNetdCallbacks.evaluate_domain_name = callbacks->evaluate_domain_name;
-    }
+    android::net::gResNetdCallbacks = *callbacks;
     android::net::gDnsResolv = android::net::DnsResolver::getInstance();
     return android::net::gDnsResolv->start();
 }
@@ -54,21 +52,18 @@ namespace net {
 namespace {
 
 bool verifyCallbacks() {
-    if (!(gResNetdCallbacks.check_calling_permission && gResNetdCallbacks.get_network_context &&
-          gResNetdCallbacks.log)) {
-        return false;
-    }
-    if (gApiLevel >= 30) {
-        return gResNetdCallbacks.tagSocket != nullptr;
-    }
-    return true;
+    // simple as everything must exist on R+ and we only support S+
+    return gResNetdCallbacks.check_calling_permission &&
+           gResNetdCallbacks.get_network_context &&
+           gResNetdCallbacks.log &&
+           gResNetdCallbacks.tagSocket &&
+           gResNetdCallbacks.evaluate_domain_name;
 }
 
 }  // namespace
 
 DnsResolver* gDnsResolv = nullptr;
 ResolverNetdCallbacks gResNetdCallbacks;
-uint64_t gApiLevel = 0;
 
 DnsResolver* DnsResolver::getInstance() {
     // Instantiated on first use.

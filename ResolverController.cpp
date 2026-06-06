@@ -69,8 +69,11 @@ void sendNat64PrefixEvent(const Dns64Configuration::Nat64PrefixInfo& args) {
     const Nat64PrefixEventParcel nat64PrefixEvent = {
             .netId = static_cast<int32_t>(args.netId),
             .prefixOperation =
-                    args.added ? IDnsResolverUnsolicitedEventListener::PREFIX_OPERATION_ADDED
-                               : IDnsResolverUnsolicitedEventListener::PREFIX_OPERATION_REMOVED,
+                    args.added
+                            ? static_cast<int32_t>(
+                                      IDnsResolverUnsolicitedEventListener::PREFIX_OPERATION_ADDED)
+                            : static_cast<int32_t>(IDnsResolverUnsolicitedEventListener::
+                                                           PREFIX_OPERATION_REMOVED),
             .prefixAddress = args.prefixString,
             .prefixLength = args.prefixLength,
     };
@@ -82,16 +85,22 @@ void sendNat64PrefixEvent(const Dns64Configuration::Nat64PrefixInfo& args) {
 int getDnsInfo(unsigned netId, std::vector<std::string>* servers, std::vector<std::string>* domains,
                res_params* params, std::vector<android::net::ResolverStats>* stats,
                std::vector<std::string>* interfaceNames, int* wait_for_pending_req_timeout_count) {
-    static_assert(ResolverStats::STATS_SUCCESSES == IDnsResolver::RESOLVER_STATS_SUCCESSES &&
-                          ResolverStats::STATS_ERRORS == IDnsResolver::RESOLVER_STATS_ERRORS &&
-                          ResolverStats::STATS_TIMEOUTS == IDnsResolver::RESOLVER_STATS_TIMEOUTS &&
-                          ResolverStats::STATS_INTERNAL_ERRORS ==
+    static_assert(static_cast<int32_t>(ResolverStats::STATS_SUCCESSES) ==
+                                  IDnsResolver::RESOLVER_STATS_SUCCESSES &&
+                          static_cast<int32_t>(ResolverStats::STATS_ERRORS) ==
+                                  IDnsResolver::RESOLVER_STATS_ERRORS &&
+                          static_cast<int32_t>(ResolverStats::STATS_TIMEOUTS) ==
+                                  IDnsResolver::RESOLVER_STATS_TIMEOUTS &&
+                          static_cast<int32_t>(ResolverStats::STATS_INTERNAL_ERRORS) ==
                                   IDnsResolver::RESOLVER_STATS_INTERNAL_ERRORS &&
-                          ResolverStats::STATS_RTT_AVG == IDnsResolver::RESOLVER_STATS_RTT_AVG &&
-                          ResolverStats::STATS_LAST_SAMPLE_TIME ==
+                          static_cast<int32_t>(ResolverStats::STATS_RTT_AVG) ==
+                                  IDnsResolver::RESOLVER_STATS_RTT_AVG &&
+                          static_cast<int32_t>(ResolverStats::STATS_LAST_SAMPLE_TIME) ==
                                   IDnsResolver::RESOLVER_STATS_LAST_SAMPLE_TIME &&
-                          ResolverStats::STATS_USABLE == IDnsResolver::RESOLVER_STATS_USABLE &&
-                          ResolverStats::STATS_COUNT == IDnsResolver::RESOLVER_STATS_COUNT,
+                          static_cast<int32_t>(ResolverStats::STATS_USABLE) ==
+                                  IDnsResolver::RESOLVER_STATS_USABLE &&
+                          static_cast<int32_t>(ResolverStats::STATS_COUNT) ==
+                                  IDnsResolver::RESOLVER_STATS_COUNT,
                   "AIDL and ResolverStats.h out of sync");
     int nscount = -1;
     sockaddr_storage res_servers[MAXNS];
@@ -160,9 +169,7 @@ int getDnsInfo(unsigned netId, std::vector<std::string>* servers, std::vector<st
 
 ResolverController::ResolverController()
     : mDns64Configuration(make_shared<Dns64Configuration>(
-              [](uint32_t netId, uint32_t uid, android_net_context* netcontext) {
-                  gResNetdCallbacks.get_network_context(netId, uid, netcontext);
-              },
+              gResNetdCallbacks.get_network_context,
               std::bind(sendNat64PrefixEvent, std::placeholders::_1))) {}
 
 void ResolverController::destroyNetworkCache(unsigned netId) {
@@ -282,6 +289,14 @@ int ResolverController::getPrefix64(unsigned netId, netdutils::IPPrefix* prefix)
     }
     *prefix = p;
     return 0;
+}
+
+int ResolverController::configureDnsForwarding(uint32_t ifindex, uint32_t netid, uint32_t uid) {
+    return mDnsProxy->configureDnsForwarding(ifindex, netid, uid);
+}
+
+int ResolverController::stopDnsForwarding(uint32_t ifindex) {
+    return mDnsProxy->stopDnsForwarding(ifindex);
 }
 
 void ResolverController::dump(DumpWriter& dw, unsigned netId) {

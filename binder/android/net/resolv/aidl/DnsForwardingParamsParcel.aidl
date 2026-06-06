@@ -19,7 +19,8 @@ package android.net.resolv.aidl;
 /**
  * DNS forwarding configuration parameters for upstream network.
  *
- * {@hide}
+ * @hide
+ * @deprecated Use {@link android.net.resolv.unstable.DnsForwardingParamsParcel} instead.
  */
 
 @JavaDerive(equals=true, toString=true)

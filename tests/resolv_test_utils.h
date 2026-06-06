@@ -478,12 +478,10 @@ inline int resolv_set_nameservers(
 
 bool is64bitAbi();
 
-static const std::string DNS_HELPER =
-        is64bitAbi() ? "/apex/com.android.tethering/lib64/libcom.android.tethering.dns_helper.so"
-                     : "/apex/com.android.tethering/lib/libcom.android.tethering.dns_helper.so";
+struct android_net_context;
 
-#define SKIP_IF_DEPENDENT_LIB_DOES_NOT_EXIST(libPath)                  \
-    do {                                                               \
-        if (!std::filesystem::exists(libPath))                         \
-            GTEST_SKIP() << "Required " << (libPath) << " not found."; \
-    } while (0)
+int noop_tagSocketCallback(int sockFd, uint32_t tag, uid_t uid, pid_t pid);
+void noop_getNetworkContextCallback(uint32_t, uint32_t, android_net_context*);
+bool noop_checkCallingPermissionCallback(const char*);
+void noop_logCallback(const char*);
+bool noop_evaluateDomainNameCallback(const android_net_context&, const char*);

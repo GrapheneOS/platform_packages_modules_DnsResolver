@@ -29,19 +29,20 @@
 #include <private/android_filesystem_config.h>  // AID_SYSTEM
 
 #include "DnsResolver.h"
+#include "DnsResolverUnstableService.h"
 #include "Experiments.h"
 #include "NetdPermissions.h"  // PERM_*
 #include "PrivateDnsConfiguration.h"
 #include "ResolverEventReporter.h"
+#include "binder_util.h"
 #include "resolv_cache.h"
 
 using aidl::android::net::ResolverOptionsParcel;
 using aidl::android::net::ResolverParamsParcel;
+using aidl::android::net::resolv::aidl::DnsForwardingParamsParcel;
 using android::base::Join;
 using android::netdutils::DumpWriter;
 using android::netdutils::IPPrefix;
-
-constexpr uint16_t DNS_PORT = 53;
 
 namespace android {
 namespace net {
@@ -61,14 +62,6 @@ namespace {
 
 #define ENFORCE_NETWORK_STACK_PERMISSIONS() \
     ENFORCE_ANY_PERMISSION(PERM_NETWORK_STACK, PERM_MAINLINE_NETWORK_STACK)
-
-inline ::ndk::ScopedAStatus statusFromErrcode(int ret) {
-    if (ret) {
-        return ::ndk::ScopedAStatus(
-                AStatus_fromServiceSpecificErrorWithMessage(-ret, strerror(-ret)));
-    }
-    return ::ndk::ScopedAStatus(AStatus_newOk());
-}
 
 }  // namespace
 
@@ -154,10 +147,6 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
         const std::vector<const char*>& permissions) {
     // TODO: Remove callback and move this to unnamed namespace after libbiner_ndk supports
     // check_permission.
-    if (!gResNetdCallbacks.check_calling_permission) {
-        return ::ndk::ScopedAStatus(AStatus_fromExceptionCodeWithMessage(
-                EX_NULL_POINTER, "check_calling_permission is null"));
-    }
     pid_t pid = AIBinder_getCallingPid();
     uid_t uid = AIBinder_getCallingUid();
 
@@ -321,19 +310,30 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
     return statusFromErrcode(res);
 }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 ::ndk::ScopedAStatus DnsResolverService::setDnsForwarding(
-        int32_t downstreamIfIndex,
-        const std::optional<aidl::android::net::resolv::aidl::DnsForwardingParamsParcel>&
-                forwardingParams) {
-    ENFORCE_NETWORK_STACK_PERMISSIONS();
-    if (forwardingParams.has_value()) {
-        mDnsProxy.configureDnsProxy(forwardingParams.value().netId, forwardingParams.value().uid,
-                                    downstreamIfIndex, DNS_PORT);
-    } else {
-        mDnsProxy.stopDnsProxy(downstreamIfIndex, DNS_PORT);
+        int32_t ifindex, const std::optional<DnsForwardingParamsParcel>& forwardingParams) {
+    UNUSED(ifindex);
+    UNUSED(forwardingParams);
+    return ::ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+#pragma clang diagnostic pop
+
+::ndk::ScopedAStatus DnsResolverService::getUnstableInterface(::ndk::SpAIBinder* _aidl_return) {
+    ENFORCE_ANY_PERMISSION(PERM_MAINLINE_NETWORK_STACK);
+
+    if (mHasExposedUnstableInterface.exchange(true)) {
+        return ::ndk::ScopedAStatus::fromExceptionCodeWithMessage(
+                EX_UNSUPPORTED_OPERATION,
+                "Usage of getUnstableInterface() is reserved by com.android.tethering module");
     }
 
-    return ::ndk::ScopedAStatus(AStatus_newOk());
+    static std::shared_ptr<DnsResolverUnstableService> unstableService =
+            ::ndk::SharedRefBase::make<DnsResolverUnstableService>();
+    *_aidl_return = unstableService->asBinder();
+
+    return ::ndk::ScopedAStatus::ok();
 }
 
 }  // namespace net

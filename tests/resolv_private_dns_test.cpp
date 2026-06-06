@@ -202,8 +202,11 @@ class BaseTest : public NetNativeTestBase {
     bool WaitForPrivateDnsValidation(std::string serverAddr, bool validated, int protocol) {
         return sUnsolicitedEventListener->waitForPrivateDnsValidation(
                 serverAddr,
-                validated ? IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_SUCCESS
-                          : IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_FAILURE,
+                validated
+                        ? static_cast<int32_t>(
+                                  IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_SUCCESS)
+                        : static_cast<int32_t>(
+                                  IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_FAILURE),
                 protocol);
     }
 
@@ -317,7 +320,7 @@ class BasePrivateDnsTest : public BaseTest {
     }
 
     void DumpResolverService() {
-        unique_fd fd(open("/dev/null", O_WRONLY));
+        unique_fd fd(open("/dev/null", O_WRONLY | O_CLOEXEC));
         EXPECT_EQ(mDnsClient.resolvService()->dump(fd, nullptr, 0), 0);
 
         const char* querylogCmd[] = {"querylog"};  // Keep it sync with DnsQueryLog::DUMP_KEYWORD.
@@ -426,6 +429,10 @@ TEST_P(TransportParameterizedTest, GetAddrInfo) {
     // Have the test independent of the number of sent queries in private DNS validation, because
     // the DnsResolver can send either 1 or 2 queries in DoT validation.
     if (testParamHasDoh()) {
+        for (int i = 0; i < 25; ++i) {
+            if (doh.queries() >= 1) break;
+            sleep_for(milliseconds(200));
+        }
         doh.clearQueries();
     }
     if (testParamHasDot()) {
@@ -531,7 +538,6 @@ TEST_P(TransportParameterizedTest, MdnsGetAddrInfo_fallback) {
 
 TEST_P(TransportParameterizedTest, BlockDnsQuery) {
     SKIP_IF_BEFORE_T;
-    SKIP_IF_DEPENDENT_LIB_DOES_NOT_EXIST(DNS_HELPER);
 
     constexpr char ptr_name[] = "v4v6.example.com.";
     // PTR record for IPv6 address 2001:db8::102:304
@@ -597,7 +603,6 @@ TEST_P(TransportParameterizedTest, BlockDnsQuery) {
 // Verify whether the DNS fail-fast feature can be turned off by flag.
 TEST_P(TransportParameterizedTest, BlockDnsQuery_FlaggedOff) {
     SKIP_IF_BEFORE_T;
-    SKIP_IF_DEPENDENT_LIB_DOES_NOT_EXIST(DNS_HELPER);
 
     constexpr char ptr_name[] = "v4v6.example.com.";
     // PTR record for IPv6 address 2001:db8::102:304

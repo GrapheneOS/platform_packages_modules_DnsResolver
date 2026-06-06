@@ -17,13 +17,13 @@
 #ifndef _DNS_RESOLVER_SERVICE_H_
 #define _DNS_RESOLVER_SERVICE_H_
 
+#include <atomic>
 #include <vector>
 
 #include <aidl/android/net/BnDnsResolver.h>
 #include <aidl/android/net/ResolverParamsParcel.h>
 #include <android/binder_ibinder.h>
 
-#include "DnsProxy.h"
 #include "netd_resolv/resolv.h"
 
 namespace android {
@@ -71,19 +71,25 @@ class DnsResolverService : public aidl::android::net::BnDnsResolver {
     // Debug log command
     ::ndk::ScopedAStatus setLogSeverity(int32_t logSeverity) override;
 
-    // DNS proxy commands
+    // Deprecated! See DnsResolverUnstableService.h
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     ::ndk::ScopedAStatus setDnsForwarding(
-            int32_t downstreamIfIndex,
+            int32_t ifindex,
             const std::optional<aidl::android::net::resolv::aidl::DnsForwardingParamsParcel>&
                     forwardingParams) override;
+#pragma clang diagnostic pop
+
+    // Returns DnsResolverUnstableService.
+    ::ndk::ScopedAStatus getUnstableInterface(::ndk::SpAIBinder* _aidl_return) override;
 
     DnsResolverService();
 
   private:
-    // DNS proxy instance
-    dns_proxy_ffi::DnsProxy mDnsProxy;
     // TODO: Remove below items after libbiner_ndk supports check_permission.
     ::ndk::ScopedAStatus checkAnyPermission(const std::vector<const char*>& permissions);
+
+    std::atomic<bool> mHasExposedUnstableInterface = false;
 };
 
 }  // namespace net

@@ -682,64 +682,21 @@ std::string makeThreadName(unsigned netId, uint32_t uid) {
     return fmt::format("Dns_{}_{}", netId, multiuser_get_app_id(uid));
 }
 
-typedef int (*InitFn)();
-typedef int (*IsUidBlockedFn)(uid_t, bool);
-
-IsUidBlockedFn ADnsHelper_isUidNetworkingBlocked;
-
-IsUidBlockedFn resolveIsUidNetworkingBlockedFn() {
-    // Related BPF maps were mainlined from T, but we want to init on S too.
-    if (!isAtLeastS()) return nullptr;
-
-    // TODO: Check whether it is safe to shared link the .so without using dlopen when the carrier
-    // APEX module (tethering) is fully released.
-    void* handle = dlopen("libcom.android.tethering.dns_helper.so", RTLD_NOW | RTLD_LOCAL);
-    if (!handle) {
-        // Can happen if the tethering apex is ancient.
-        LOG(WARNING) << __func__ << ": " << dlerror();
-        return nullptr;
-    }
-
-    InitFn ADnsHelper_init = reinterpret_cast<InitFn>(dlsym(handle, "ADnsHelper_init"));
-    if (!ADnsHelper_init) {
-        LOG(ERROR) << __func__ << ": " << dlerror();
-        abort();
-    }
-    const int ret = (*ADnsHelper_init)();
-    if (ret) {
-        // On S/Sv2 this can fail if tethering apex is too old, ignore it.
-        if (ret == -EOPNOTSUPP && !isAtLeastT()) return nullptr;
-        LOG(ERROR) << __func__ << ": ADnsHelper_init failed " << strerror(-ret);
-        abort();
-    }
-
-    // Related BPF maps were only mainlined from T.
-    if (!isAtLeastT()) return nullptr;
-
-    IsUidBlockedFn f =
-            reinterpret_cast<IsUidBlockedFn>(dlsym(handle, "ADnsHelper_isUidNetworkingBlocked"));
-    if (!f) {
-        LOG(ERROR) << __func__ << ": " << dlerror();
-        // TODO: Change to abort() when NDK is finalized
-        return nullptr;
-    }
-    return f;
-}
+extern "C" int ADnsHelper_init();
+extern "C" int ADnsHelper_isUidNetworkingBlocked(uid_t, bool);
 
 bool isUidNetworkingBlocked(uid_t uid, unsigned netId) {
-    if (!ADnsHelper_isUidNetworkingBlocked) return false;
+    static const bool hasBPF = isAtLeastT();  // Related BPF maps were only mainlined from T.
+    if (!hasBPF) return false;
 
     // The enforceDnsUid is an OEM feature that sets DNS packet with AID_DNS instead of the
     // application's UID. Its DNS packets are not subject to certain network restriction features.
     if (resolv_is_enforceDnsUid_enabled_network(netId)) return false;
 
     // Feature flag that can disable the feature.
-    if (!android::net::Experiments::getInstance()->getFlag("fail_fast_on_uid_network_blocking",
-                                                           1)) {
-        return false;
-    }
+    if (!Experiments::getInstance()->getFlag("fail_fast_on_uid_network_blocking", 1)) return false;
 
-    return (*ADnsHelper_isUidNetworkingBlocked)(uid, resolv_is_metered_network(netId)) == 1;
+    return ADnsHelper_isUidNetworkingBlocked(uid, resolv_is_metered_network(netId)) == 1;
 }
 
 }  // namespace
@@ -760,7 +717,7 @@ DnsProxyListener::DnsProxyListener() : FrameworkListener(SOCKET_NAME) {
     mGetDnsNetIdCommand = std::make_unique<GetDnsNetIdCommand>();
     registerCmd(mGetDnsNetIdCommand.get());
 
-    ADnsHelper_isUidNetworkingBlocked = resolveIsUidNetworkingBlockedFn();
+    if (ADnsHelper_init()) abort();
 }
 
 void DnsProxyListener::Handler::spawn() {
@@ -787,14 +744,6 @@ DnsProxyListener::GetAddrInfoHandler::GetAddrInfoHandler(SocketClient* c, std::s
       mNetContext(netcontext) {}
 
 DnsProxyListener::GetAddrInfoHandler::~GetAddrInfoHandler() = default;
-
-// Before U, the Netd callback is implemented by OEM to evaluate if a DNS query for the provided
-// hostname is allowed. On U+, the Netd callback also checks if the user is allowed to send DNS on
-// the specified network.
-static bool evaluate_domain_name(const android_net_context& netcontext, const char* host) {
-    if (!gResNetdCallbacks.evaluate_domain_name) return true;
-    return gResNetdCallbacks.evaluate_domain_name(netcontext, host);
-}
 
 static int HandleArgumentError(SocketClient* cli, int errorcode, std::string strerrormessage,
                                int argc, char** argv) {
@@ -941,12 +890,13 @@ void DnsProxyListener::GetAddrInfoHandler::run() {
     initDnsEvent(&event, mNetContext);
     const bool isUidBlocked = isUidNetworkingBlocked(mNetContext.uid, mNetContext.dns_netid);
     if (isUidBlocked) {
-        LOG(INFO) << "GetAddrInfoHandler::run: network access blocked";
+        LOG(INFO) << "GetAddrInfoHandler::run: network access blocked for uid "
+                  << mNetContext.uid << " dns_netid " << mNetContext.dns_netid;
         rv = EAI_FAIL;
     } else if (startQueryLimiter(uid)) {
         const char* host = mHost.starts_with('^') ? nullptr : mHost.c_str();
         const char* service = mService.starts_with('^') ? nullptr : mService.c_str();
-        if (evaluate_domain_name(mNetContext, host)) {
+        if (gResNetdCallbacks.evaluate_domain_name(mNetContext, host)) {
             rv = resolv_getaddrinfo(host, service, mHints.get(), &mNetContext, mClient->getSocket(),
                                     &result, &event);
             doDns64Synthesis(&rv, &result, &event);
@@ -1156,10 +1106,11 @@ void DnsProxyListener::ResNSendHandler::run() {
     initDnsEvent(&event, mNetContext);
     const bool isUidBlocked = isUidNetworkingBlocked(mNetContext.uid, mNetContext.dns_netid);
     if (isUidBlocked) {
-        LOG(INFO) << "ResNSendHandler::run: network access blocked";
+        LOG(INFO) << "ResNSendHandler::run: network access blocked for uid "
+                  << mNetContext.uid << " dns_netid " << mNetContext.dns_netid;
         ansLen = -ECONNREFUSED;
     } else if (startQueryLimiter(uid)) {
-        if (evaluate_domain_name(mNetContext, rr_name.c_str())) {
+        if (gResNetdCallbacks.evaluate_domain_name(mNetContext, rr_name.c_str())) {
             ansLen = resolv_res_nsend(&mNetContext, mClient->getSocket(),
                                       std::span(msg.data(), msgLen), ansBuf, &rcode,
                                       static_cast<ResNsendFlags>(mFlags), &event);
@@ -1380,11 +1331,12 @@ void DnsProxyListener::GetHostByNameHandler::run() {
     initDnsEvent(&event, mNetContext);
     const bool isUidBlocked = isUidNetworkingBlocked(mNetContext.uid, mNetContext.dns_netid);
     if (isUidBlocked) {
-        LOG(INFO) << "GetHostByNameHandler::run: network access blocked";
+        LOG(INFO) << "GetHostByNameHandler::run: network access blocked for uid "
+                  << mNetContext.uid << " dns_netid " << mNetContext.dns_netid;
         rv = EAI_FAIL;
     } else if (startQueryLimiter(uid)) {
         const char* name = mName.starts_with('^') ? nullptr : mName.c_str();
-        if (evaluate_domain_name(mNetContext, name)) {
+        if (gResNetdCallbacks.evaluate_domain_name(mNetContext, name)) {
             rv = resolv_gethostbyname(name, mAf, &hbuf, tmpbuf, sizeof tmpbuf, &mNetContext,
                                       mClient->getSocket(), &hp, &event);
             doDns64Synthesis(&rv, &hbuf, tmpbuf, sizeof tmpbuf, &hp, &event);
@@ -1544,7 +1496,8 @@ void DnsProxyListener::GetHostByAddrHandler::run() {
 
     const bool isUidBlocked = isUidNetworkingBlocked(mNetContext.uid, mNetContext.dns_netid);
     if (isUidBlocked) {
-        LOG(INFO) << "GetHostByAddrHandler::run: network access blocked";
+        LOG(INFO) << "GetHostByAddrHandler::run: network access blocked for uid "
+                  << mNetContext.uid << " dns_netid " << mNetContext.dns_netid;
         rv = EAI_FAIL;
     } else if (startQueryLimiter(uid)) {
         // From Android U, evaluate_domain_name() is not only for OEM customization, but also tells
@@ -1553,7 +1506,7 @@ void DnsProxyListener::GetHostByAddrHandler::run() {
         // applied on U+ only so that the behavior won’t change on T- OEM devices.
         // TODO: pass the actual name into evaluate_domain_name, e.g., 238.26.217.172.in-addr.arpa
         //       when the lookup address is 172.217.26.238.
-        if (isAtLeastU() && !evaluate_domain_name(mNetContext, nullptr)) {
+        if (isAtLeastU() && !gResNetdCallbacks.evaluate_domain_name(mNetContext, nullptr)) {
             rv = EAI_SYSTEM;
         } else {
             rv = resolv_gethostbyaddr(&mAddress, mAddressLen, mAddressFamily, &hbuf, tmpbuf,

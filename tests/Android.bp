@@ -91,7 +91,7 @@ cc_test {
     name: "resolv_gold_test",
     test_suites: [
         "general-tests",
-        "mts-dnsresolver",
+        "mts-tethering",
     ],
     isolated: false,
     require_root: true,
@@ -100,12 +100,14 @@ cc_test {
     // TODO: Remove the xml after MTS fixing the problem.
     test_config: "resolv_gold_test_config.xml",
     defaults: [
+        "libresolvrs_test_ffi_defaults",
         "netd_defaults",
         "resolv_test_defaults",
     ],
     data: [":resolv_gold_test_pbtxt2pb"],
     srcs: [
         "resolv_gold_test.cpp",
+        "resolv_test_callbacks.cpp",
     ],
     header_libs: [
         "libnetd_client_headers",
@@ -118,14 +120,18 @@ cc_test {
         "dnsresolver_aidl_interface-lateststable-ndk",
         "golddata_proto",
         "libcrypto_static",
-        "libdoh_ffi_for_test",
+        "libcutils",
+        "libdns_helper",
         "libgmock",
+        "libmodules-utils-build",
         "libnetd_resolv",
         "libnetd_test_dnsresponder_ndk",
         "libnetd_test_resolv_utils",
         "libnetdutils",
         "libprotobuf-cpp-lite",
         "libssl",
+        "libstatslog_resolv",
+        "libsysutils",
         "netd_aidl_interface-lateststable-ndk",
         "netd_event_listener_interface-lateststable-ndk",
         "server_configurable_flags",
@@ -148,7 +154,7 @@ cc_test {
     name: "resolv_stress_test",
     test_suites: [
         "general-tests",
-        "mts-dnsresolver",
+        "mts-tethering",
     ],
     isolated: false,
     // This won't work with test_config
@@ -184,7 +190,7 @@ cc_test {
     name: "resolv_integration_test",
     test_suites: [
         "general-tests",
-        "mts-dnsresolver",
+        "mts-tethering",
     ],
     isolated: false,
     require_root: true,
@@ -258,13 +264,17 @@ cc_test {
     name: "resolv_unit_test",
     test_suites: [
         "general-tests",
+        // TODO: clean "mts-dnsresolver" after remove the DnsResolver module
+        // test gantry gate
         "mts-dnsresolver",
+        "mts-tethering",
     ],
     isolated: false,
     require_root: true,
     // TODO: Drop root privileges and make it be an real unit test.
     // TODO: Remove resolv_test_mts_coverage_defaults after mts coverage switched to 64-bit device.
     defaults: [
+        "libresolvrs_test_ffi_defaults",
         "netd_defaults",
         "resolv_test_defaults",
         "resolv_test_mts_coverage_defaults",
@@ -272,6 +282,7 @@ cc_test {
     srcs: [
         "resolv_cache_unit_test.cpp",
         "resolv_callback_unit_test.cpp",
+        "resolv_test_callbacks.cpp",
         "resolv_tls_unit_test.cpp",
         "resolv_unit_test.cpp",
         ":resolv_unit_test_files",
@@ -287,8 +298,7 @@ cc_test {
         "libcrypto_static",
         "libconnectivity_native_test_utils",
         "libcutils",
-        "libdns_proxy_ffi",
-        "libdoh_ffi_for_test",
+        "libdns_helper",
         "libgmock",
         "libnetd_resolv",
         "libnetd_test_dnsresponder_ndk",
@@ -347,10 +357,11 @@ cc_test {
     name: "doh_ffi_test",
     test_suites: [
         "general-tests",
-        "mts-dnsresolver",
+        "mts-tethering",
     ],
     defaults: [
         "connectivity-mainline-presubmit-cc-defaults",
+        "libresolvrs_test_ffi_defaults",
         "netd_defaults",
         "resolv_test_defaults",
         "resolv_test_mts_coverage_without_root_defaults",
@@ -362,7 +373,6 @@ cc_test {
     srcs: ["doh_ffi_test.cpp"],
     static_libs: [
         "libcrypto_static",
-        "libdoh_ffi_for_test",
         "libgmock",
         "libnetdutils",
         "libssl",
@@ -384,6 +394,7 @@ cc_test {
 cc_defaults {
     name: "resolv_fuzzer_defaults",
     defaults: [
+        "libresolvrs_test_ffi_defaults",
         "netd_defaults",
         "resolv_test_defaults",
     ],
@@ -395,10 +406,6 @@ cc_defaults {
         "libnetd_resolv_headers",
         "dnsproxyd_protocol_headers",
     ],
-    generated_headers: [
-        "cxx-bridge-header",
-        "libdns_proxy_cxx_bridge_header",
-    ],
     shared_libs: [
         "libbinder_ndk",
         "libstatssocket",
@@ -406,8 +413,7 @@ cc_defaults {
     static_libs: [
         "dnsresolver_aidl_interface-lateststable-ndk",
         "libcrypto_static",
-        "libdns_proxy_ffi",
-        "libdoh_fuzz_ffi",
+        "libdoh_frontend_ffi",
         "libgtest",
         "libnetdutils",
         "libnetd_resolv",
@@ -471,9 +477,7 @@ cc_fuzz {
         "libbase",
         "libbinder_random_parcel",
         "libcutils",
-    ],
-    shared_libs: [
-        "libcom.android.tethering.dns_helper",
+        "libdns_helper",
     ],
     target: {
         android: {
@@ -494,8 +498,7 @@ cc_fuzz {
     },
     fuzz_config: {
         cc: [
-            "smoreland@google.com",
-            "waghpawan@google.com",
+            "devinmoore@google.com",
         ],
         // Adds bugs to hotlist "AIDL fuzzer bugs" on buganizer
         hotlists: ["4637097"],

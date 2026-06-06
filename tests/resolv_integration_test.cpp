@@ -60,7 +60,7 @@
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
 #include <bpf/BpfUtils.h>
-#include <util.h>  // getApiLevel
+#include <util.h>
 #include "Experiments.h"
 #include "NetdClient.h"
 #include "ResolverStats.h"
@@ -79,14 +79,6 @@
 
 using ::testing::IsNull;
 using ::testing::NotNull;
-
-// This mainline module test still needs to be able to run on pre-S devices,
-// and thus may run across pre-4.9 non-eBPF capable devices like the Pixel 2.
-#define SKIP_IF_BPF_NOT_SUPPORTED                           \
-    do {                                                    \
-        if (!android::bpf::isAtLeastKernelVersion(4, 9, 0)) \
-            GTEST_SKIP() << "Skip: bpf is not supported.";  \
-    } while (0)
 
 // Valid VPN netId range is 100 ~ 65535
 constexpr int TEST_VPN_NETID = 65502;
@@ -265,7 +257,7 @@ class ResolverTest : public NetNativeTestBase {
     }
 
     void DumpResolverService() {
-        unique_fd fd(open("/dev/null", O_WRONLY));
+        unique_fd fd(open("/dev/null", O_WRONLY | O_CLOEXEC));
         EXPECT_EQ(mDnsClient.resolvService()->dump(fd, nullptr, 0), 0);
 
         const char* querylogCmd[] = {"querylog"};  // Keep it sync with DnsQueryLog::DUMP_KEYWORD.
@@ -277,8 +269,10 @@ class ResolverTest : public NetNativeTestBase {
         return sDnsMetricsListener->waitForNat64Prefix(status, timeout) &&
                sUnsolicitedEventListener->waitForNat64Prefix(
                        status == EXPECT_FOUND
-                               ? IDnsResolverUnsolicitedEventListener::PREFIX_OPERATION_ADDED
-                               : IDnsResolverUnsolicitedEventListener::PREFIX_OPERATION_REMOVED,
+                               ? static_cast<int32_t>(IDnsResolverUnsolicitedEventListener::
+                                                              PREFIX_OPERATION_ADDED)
+                               : static_cast<int32_t>(IDnsResolverUnsolicitedEventListener::
+                                                              PREFIX_OPERATION_REMOVED),
                        timeout);
     }
 
@@ -286,8 +280,10 @@ class ResolverTest : public NetNativeTestBase {
         return sDnsMetricsListener->waitForPrivateDnsValidation(serverAddr, validated) &&
                sUnsolicitedEventListener->waitForPrivateDnsValidation(
                        serverAddr,
-                       validated ? IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_SUCCESS
-                                 : IDnsResolverUnsolicitedEventListener::VALIDATION_RESULT_FAILURE,
+                       validated ? static_cast<int32_t>(IDnsResolverUnsolicitedEventListener::
+                                                                VALIDATION_RESULT_SUCCESS)
+                                 : static_cast<int32_t>(IDnsResolverUnsolicitedEventListener::
+                                                                VALIDATION_RESULT_FAILURE),
                        IDnsResolverUnsolicitedEventListener::PROTOCOL_DOT);
     }
 
@@ -410,8 +406,6 @@ class ResolverTest : public NetNativeTestBase {
         static int counter = 0;
         return fmt::format("127.0.100.{}", (++counter & 0xff));
     }
-
-    void runCancelledQueryTest(bool expectCancelled);
 
     int runTryAllServersTest(const test::DNSResponder& server_1, const test::DNSResponder& server_2,
                              std::string* answer);
@@ -3033,7 +3027,7 @@ TEST_F(ResolverTest, Async_VerifyQueryID) {
     EXPECT_EQ(1U, GetNumQueries(dns, host_name));
 }
 
-void ResolverTest::runCancelledQueryTest(bool expectCancelled) {
+TEST_F(ResolverTest, Async_CancelledQuery) {
     resetNetwork();
     constexpr char listen_addr[] = "127.0.0.4";
     constexpr char host_name_1[] = "howdy1.example.com.";
@@ -3063,25 +3057,9 @@ void ResolverTest::runCancelledQueryTest(bool expectCancelled) {
 
     expectAnswersNotValid(fd2, -ETIMEDOUT);
 
-    if (expectCancelled) {
-        // Expect 2 retries on the second query, but only one attempt on the first one
-        EXPECT_EQ(2U, GetNumQueries(dns, host_name_2));
-        EXPECT_EQ(1U, GetNumQueries(dns, host_name_1));
-    } else {
-        // The queries are not actually cancelled and multiple are sent. Poll as in some cases the
-        // timeout for query 2 will come before queries are done for query 1.
-        EXPECT_TRUE(PollForCondition([&]() { return GetNumQueries(dns, host_name_1) > 1U; }));
-    }
-}
-
-TEST_F(ResolverTest, Async_CancelledQuery) {
-    ScopedSystemProperties sp(kNoRetryAfterCancelFlag, "1");
-    ASSERT_NO_FATAL_FAILURE(runCancelledQueryTest(/*expectCancelled=*/true));
-}
-
-TEST_F(ResolverTest, Async_CancelledQueryWithFlagDisabled) {
-    ScopedSystemProperties sp(kNoRetryAfterCancelFlag, "0");
-    ASSERT_NO_FATAL_FAILURE(runCancelledQueryTest(/*expectCancelled=*/false));
+    // Expect 2 retries on the second query, but only one attempt on the first one
+    EXPECT_EQ(2U, GetNumQueries(dns, host_name_2));
+    EXPECT_EQ(1U, GetNumQueries(dns, host_name_1));
 }
 
 int ResolverTest::runTryAllServersTest(const test::DNSResponder& server_1,
@@ -4664,7 +4642,6 @@ TEST_F(ResolverTest, getDnsNetId) {
 }
 
 TEST_F(ResolverTest, BlockDnsQueryWithUidRule) {
-    SKIP_IF_BPF_NOT_SUPPORTED;
     constexpr char listen_addr1[] = "127.0.0.4";
     constexpr char listen_addr2[] = "::1";
     constexpr char host_name[] = "howdy.example.com.";
@@ -4704,7 +4681,6 @@ TEST_F(ResolverTest, BlockDnsQueryWithUidRule) {
 }
 
 TEST_F(ResolverTest, GetAddrinfo_BlockDnsQueryWithUidRule) {
-    SKIP_IF_BPF_NOT_SUPPORTED;
     constexpr char listen_addr1[] = "127.0.0.4";
     constexpr char listen_addr2[] = "::1";
     constexpr char host_name[] = "howdy.example.com.";
@@ -4726,9 +4702,9 @@ TEST_F(ResolverTest, GetAddrinfo_BlockDnsQueryWithUidRule) {
         const char* hname;
         const int expectedErrorCode;
     } kTestData[] = {
-            {host_name, (isAtLeastT() && fs::exists(DNS_HELPER)) ? EAI_FAIL : EAI_NODATA},
+            {host_name, isAtLeastT() ? EAI_FAIL : EAI_NODATA},
             // To test the query with search domain.
-            {"howdy", (isAtLeastT() && fs::exists(DNS_HELPER)) ? EAI_FAIL : EAI_AGAIN},
+            {"howdy", isAtLeastT() ? EAI_FAIL : EAI_AGAIN},
     };
 
     INetd* netdService = mDnsClient.netdService();
@@ -4745,7 +4721,6 @@ TEST_F(ResolverTest, GetAddrinfo_BlockDnsQueryWithUidRule) {
 }
 
 TEST_F(ResolverTest, EnforceDnsUid) {
-    SKIP_IF_BPF_NOT_SUPPORTED;
     constexpr char listen_addr1[] = "127.0.0.4";
     constexpr char listen_addr2[] = "::1";
     constexpr char host_name[] = "howdy.example.com.";
@@ -6456,7 +6431,6 @@ TEST_F(ResolverTest, GetAddrInfoParallelLookupSleepTime) {
 }
 
 TEST_F(ResolverTest, BlockDnsQueryUidDoesNotLeadToBadServer) {
-    SKIP_IF_BPF_NOT_SUPPORTED;
     constexpr char listen_addr1[] = "127.0.0.4";
     constexpr char listen_addr2[] = "::1";
     test::DNSResponder dns1(listen_addr1);
@@ -8255,7 +8229,6 @@ TEST_F(ResolverMultinetworkTest, OneCachePerNetwork) {
 }
 
 TEST_F(ResolverMultinetworkTest, DnsWithVpn) {
-    SKIP_IF_BPF_NOT_SUPPORTED;
     SKIP_IF_REMOTE_VERSION_LESS_THAN(mDnsClient.resolvService(), 4);
     constexpr char host_name[] = "ohayou.example.com.";
     constexpr char ipv4_addr[] = "192.0.2.0";
@@ -8920,103 +8893,5 @@ TEST_F(ResolverMultinetworkTest, UidAllowedNetworks) {
                                      cfg.selectedNetwork.name()));
             expectDnsWorksForUid(host_name, cfg.selectedNetwork.netId(), cfg.uid, expectedDnsReply);
         }
-    }
-}
-
-// TetheringDnsForwardingTest is an end-to-end test for DNS proxy in tethering.
-// Test setup: A tethering client makes a DNS query. The traffic reaches the tethering device on the
-// downstream network. The DnsProxy listens on the tethering downstream network, forwards the query
-// to the test Name server DnsResponder on the upstream, and forwards the answer back to the
-// tethering client.
-// The networks are configured as follows: (exact IP address may vary)
-//       | tetheredNetworks                             |          | upstreamNetwork               |
-//       |                                              |          |                               |
-// NIC:  | clienttun                       downstreamtun|          | testtun                       |
-// addr: | 192.168.0.1/24                 192.168.1.1/24|Tethering | 192.168.2.1/32                |
-// serv: |                TunForwarder                  | DnsProxy |   TunForwarder    DnsResponder|
-// DNS:  | 192.168.0.2(fake neighbor)         N.A.      |          | 192.168.2.101(fake responder) |
-TEST_F(ResolverMultinetworkTest, TetheringDnsForwardingTest) {
-    SKIP_IF_REMOTE_VERSION_LESS_THAN(mDnsClient.resolvService(), 17);
-    // b/433358124: DNS proxy works only on Baklava (API level 36) or later due to NET_BIND_SERVICE
-    // privilege requirement.
-    if (getApiLevel() <= 35) {
-        GTEST_SKIP() << "Skipping test on V or earlier builds.";
-    }
-    constexpr int16_t DNS_PORT = 53;
-    /*
-     * Tethering downstream always support IPV4, and may support IPV6 if the upstream supports it.
-     * Therefore, the following connectivity pairs are possible:
-     * Upstream V4: Downstream V4.
-     * Upstream V6: Downstream V4 or V4V6.
-     * Upstream V4V6: Downstream V4 or V4V6.
-     */
-    const ConnectivityType connectivityTypePairs[][2] = {
-            {ConnectivityType::V4, ConnectivityType::V4},
-            {ConnectivityType::V6, ConnectivityType::V4},
-            {ConnectivityType::V6, ConnectivityType::V4V6},
-            {ConnectivityType::V4V6, ConnectivityType::V4},
-            {ConnectivityType::V4V6, ConnectivityType::V4V6},
-    };
-    for (const auto& [upstreamConnectivity, downstreamConnectivity] : connectivityTypePairs) {
-        SCOPED_TRACE(fmt::format("UpstreamConnectivity: {}, DownstreamConnectivity: {}",
-                                 static_cast<int>(upstreamConnectivity),
-                                 static_cast<int>(downstreamConnectivity)));
-
-        // Create upstream network:
-        ScopedPhysicalNetwork upstreamNetwork =
-                CreateScopedPhysicalNetwork(upstreamConnectivity, "test_upstream");
-        ASSERT_RESULT_OK(upstreamNetwork.init());
-        // Setup name server on upstream network:
-        const char testDomain[] = "a.example.com.";
-        const char testDomainV4Addr[] = "1.2.3.4";
-        const char testDomainV6Addr[] = "2001:db8:cafe:d00d::32";
-        Result<std::shared_ptr<test::DNSResponder>> dnsResponder =
-                setupDns(upstreamConnectivity, &upstreamNetwork, testDomain, testDomainV4Addr,
-                         testDomainV6Addr);
-        ASSERT_RESULT_OK(dnsResponder);
-        ASSERT_TRUE(dnsResponder.value()->bindToDevice(upstreamNetwork.ifname()));
-
-        // Create and setup downstream and client networks:
-        ScopedTetheredNetworks tetheredNetworks =
-                CreateScopedTetheredNetworks(downstreamConnectivity);
-        ASSERT_RESULT_OK(tetheredNetworks.init());
-        std::vector<std::string> clientDnsAddrs;
-        if (downstreamConnectivity == ConnectivityType::V4 |
-            downstreamConnectivity == ConnectivityType::V4V6) {
-            const auto clientDnsV4Addr = tetheredNetworks.setClientToDownstreamIpv4Forwarding();
-            ASSERT_TRUE(clientDnsV4Addr.ok());
-            clientDnsAddrs.push_back(clientDnsV4Addr.value());
-        }
-
-        if (downstreamConnectivity == ConnectivityType::V4V6 |
-            downstreamConnectivity == ConnectivityType::V6) {
-            const auto clientDnsV6Addr = tetheredNetworks.setClientToDownstreamIpv6Forwarding();
-            ASSERT_TRUE(clientDnsV6Addr.ok());
-            clientDnsAddrs.push_back(clientDnsV6Addr.value());
-        }
-        ASSERT_TRUE(tetheredNetworks.startClientToDownstreamForwarding());
-
-        // Setup forwarding to upstream network:
-        tetheredNetworks.setUpstreamNetwork(upstreamNetwork.ifname(), upstreamNetwork.netId());
-
-        // Setup client:
-        ResolverParamsParcel parcel = DnsResponderClient::GetDefaultResolverParamsParcel();
-        parcel.netId = tetheredNetworks.clientNetId();
-        parcel.servers = clientDnsAddrs;
-        parcel.interfaceNames.clear();
-        parcel.interfaceNames.push_back(tetheredNetworks.clientIfName());
-        mDnsClient.resolvService()->setResolverConfiguration(parcel);
-
-        auto resolveResultV4 = android_getaddrinfofornet_wrapper(
-                testDomain, tetheredNetworks.clientNetId(), AiFamily::INET);
-        ASSERT_RESULT_OK(resolveResultV4);
-        std::string resultDomainV4 = ToString(resolveResultV4.value());
-        EXPECT_THAT(resultDomainV4, testDomainV4Addr);
-
-        auto resolveResultV6 = android_getaddrinfofornet_wrapper(
-                testDomain, tetheredNetworks.clientNetId(), AiFamily::INET6);
-        ASSERT_RESULT_OK(resolveResultV6);
-        std::string resultDomainV6 = ToString(resolveResultV6.value());
-        EXPECT_THAT(resultDomainV6, testDomainV6Addr);
     }
 }

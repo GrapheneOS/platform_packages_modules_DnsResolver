@@ -440,9 +440,6 @@ static bool isNetworkRestricted(int terrno) {
 
 static bool isClientStreamSocketClosed(std::optional<int> fd) {
     if (!fd.has_value()) return false;
-    if (!android::net::Experiments::getInstance()->getFlag("no_retry_after_cancel", 0)) {
-        return false;
-    }
     struct pollfd fds{
             // POLLHUP is always included in events but is specified explicitly here
             .fd = fd.value(),
@@ -1071,9 +1068,11 @@ static Result<std::vector<int>> udpRetryingPoll(ResState* statp, const timespec*
 }
 
 static Result<std::vector<int>> udpRetryingPollWrapper(ResState* statp, int addrInfo,
-                                                       const timespec* finish) {
-    const bool keepListeningUdp =
-            android::net::Experiments::getInstance()->getFlag("keep_listening_udp", 0);
+                                                       const timespec* finish, res_params* params) {
+    // Keep listening on UDP sockets if the short base timeout is used or the flag is enabled.
+    bool keepListeningUdp =
+            android::net::Experiments::getInstance()->getFlag("keep_listening_udp", 0) ||
+            (params->base_timeout_msec < RES_TIMEOUT);
     if (keepListeningUdp) return udpRetryingPoll(statp, finish);
 
     if (int n = retrying_poll(statp->udpsocks[addrInfo], POLLIN, finish); n <= 0) {
@@ -1183,7 +1182,7 @@ static int send_dg(ResState* statp, res_params* params, span<const uint8_t> msg,
     timespec finish = evAddTime(start_time, timeout);
     for (;;) {
         // Wait for reply.
-        auto result = udpRetryingPollWrapper(statp, *ns, &finish);
+        auto result = udpRetryingPollWrapper(statp, *ns, &finish, params);
 
         if (!result.has_value()) {
             const bool isTimeout = (result.error().code() == ETIMEDOUT);
@@ -1307,8 +1306,11 @@ static int send_mdns(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans
             *terrno = errno;
             continue;
         }
-        // RFC 6762: Typically, the timeout would also be shortened to two or three seconds.
-        const struct timespec finish = evAddTime(evNowTime(), {2, 2000000});
+
+        // Wait for 702ms. Justification: 99.99% of networks use a DTIM period <= 5, so a device
+        // connected to a WiFi network should receive the query within 500ms. This gives an
+        // additional 202ms to receive a unicast reply.
+        const struct timespec finish = evAddTime(evNowTime(), {0, 702000000});
 
         // Wait for reply.
         if (retrying_poll(fd, POLLIN, &finish) <= 0) {
@@ -1491,7 +1493,7 @@ ssize_t res_doh_send(ResState* statp, const Slice query, const Slice answer, int
     dnsQueryEvent->set_type(getQueryType(msg));
 
     auto dohServerAddr = privateDnsConfiguration.getDohServer(netId);
-    if (dohServerAddr.ok()) {
+    if (dohServerAddr.has_value()) {
         resolv_stats_add(netId, dohServerAddr.value(), dnsQueryEvent);
     }
 

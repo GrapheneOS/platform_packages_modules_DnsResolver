@@ -22,22 +22,9 @@ package {
     default_applicable_licenses: ["packages_modules_DnsResolver_license"],
 }
 
-prebuilt_root {
-    name: "NetBpfLoad-S.flag",
-    src: "NetBpfLoad-S.flag",
-    filename: "NetBpfLoad-S.flag",
-    install_in_root: true,  // ie. in root of apex, not under 'root'
-    installable: false,
-}
-
 apex {
     name: "com.android.resolv",
     manifest: "manifest.json",
-    multilib: {
-        first: {
-            native_shared_libs: ["libnetd_resolv"],
-        },
-    },
     key: "com.android.resolv.key",
     certificate: ":com.android.resolv.certificate",
 
@@ -48,17 +35,7 @@ apex {
     // Whether it actually will be compressed is controlled on per-device basis.
     compressible: true,
 
-    prebuilts: [
-        "NetBpfLoad-S.flag",
-    ],
-
-    // IMPORTANT:  q-launched-apex-module enables the build system to make
-    // sure the package compatible to Android 10 in two ways:
-    // - build the APEX package compatible to Android 10
-    //   so that the package can be installed.
-    // - build artifacts (lib/javalib/bin) against Android 10 SDK
-    //   so that the artifacts can run.
-    defaults: ["q-launched-dcla-enabled-apex-module"],
+    defaults: ["q-launched-apex-module"],
 
     licenses: [
         "packages_modules_DnsResolver_license",
