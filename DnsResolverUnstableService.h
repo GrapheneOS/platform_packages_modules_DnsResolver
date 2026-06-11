@@ -17,6 +17,8 @@ class DnsResolverUnstableService
     ::ndk::ScopedAStatus forceBindProxy() override;
     ::ndk::ScopedAStatus forceUnbindProxy() override;
     ::ndk::ScopedAStatus canBindProxy(bool* _aidl_return) override;
+
+    static DnsResolverUnstableService& getInstance();
 };
 
 }  // namespace net

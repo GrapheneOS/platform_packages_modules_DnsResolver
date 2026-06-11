@@ -336,9 +336,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
                 "Usage of getUnstableInterface() is reserved by com.android.tethering module");
     }
 
-    static std::shared_ptr<DnsResolverUnstableService> unstableService =
-            ::ndk::SharedRefBase::make<DnsResolverUnstableService>();
-    *_aidl_return = unstableService->asBinder();
+    *_aidl_return = DnsResolverUnstableService::getInstance().asBinder();
 
     return ::ndk::ScopedAStatus::ok();
 }

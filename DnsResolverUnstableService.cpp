@@ -42,6 +42,12 @@ namespace {
 
 }  // namespace
 
+DnsResolverUnstableService& DnsResolverUnstableService::getInstance() {
+    static std::shared_ptr<DnsResolverUnstableService> unstableService =
+            ::ndk::SharedRefBase::make<DnsResolverUnstableService>();
+    return *unstableService;
+}
+
 ScopedAStatus DnsResolverUnstableService::isAlive(bool* alive) {
     *alive = true;
     return ScopedAStatus::ok();
