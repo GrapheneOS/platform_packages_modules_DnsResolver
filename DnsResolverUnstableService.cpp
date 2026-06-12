@@ -28,23 +28,24 @@ namespace android {
 namespace net {
 
 using aidl::android::net::resolv::unstable::DnsForwardingParamsParcel;
+using ::ndk::ScopedAStatus;
 
 namespace {
 
-#define ENFORCE_SYSTEM()                                             \
-    do {                                                             \
-        if (AIBinder_getCallingUid() == AID_SYSTEM) break;           \
-        return ::ndk::ScopedAStatus::fromExceptionCode(EX_SECURITY); \
+#define ENFORCE_SYSTEM()                                      \
+    do {                                                      \
+        if (AIBinder_getCallingUid() == AID_SYSTEM) break;    \
+        return ScopedAStatus::fromExceptionCode(EX_SECURITY); \
     } while (0)
 
 }  // namespace
 
-::ndk::ScopedAStatus DnsResolverUnstableService::isAlive(bool* alive) {
+ScopedAStatus DnsResolverUnstableService::isAlive(bool* alive) {
     *alive = true;
-    return ::ndk::ScopedAStatus::ok();
+    return ScopedAStatus::ok();
 }
 
-::ndk::ScopedAStatus DnsResolverUnstableService::setDnsForwarding(
+ScopedAStatus DnsResolverUnstableService::setDnsForwarding(
         int32_t downstreamIfIndex,
         const std::optional<DnsForwardingParamsParcel>& forwardingParams) {
     ENFORCE_SYSTEM();
