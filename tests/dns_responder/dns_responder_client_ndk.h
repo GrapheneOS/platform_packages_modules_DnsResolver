@@ -27,6 +27,7 @@
 
 #include <aidl/android/net/IDnsResolver.h>
 #include <aidl/android/net/INetd.h>
+#include <aidl/android/net/resolv/unstable/IDnsResolverUnstable.h>
 #include "ResolverStats.h"  // TODO: stop depending on this internal header
 #include "dns_responder.h"
 #include "dns_tls_certificate.h"
@@ -164,9 +165,14 @@ class DnsResponderClient {
     virtual void TearDown();
 
     aidl::android::net::IDnsResolver* resolvService() const { return mDnsResolvSrv.get(); }
+    aidl::android::net::resolv::unstable::IDnsResolverUnstable* resolvUnstableService() const {
+        return mDnsResolvUnstableSrv.get();
+    }
     aidl::android::net::INetd* netdService() const { return mNetdSrv.get(); }
 
   private:
     std::shared_ptr<aidl::android::net::INetd> mNetdSrv;
     std::shared_ptr<aidl::android::net::IDnsResolver> mDnsResolvSrv;
+    std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstable>
+            mDnsResolvUnstableSrv;
 };

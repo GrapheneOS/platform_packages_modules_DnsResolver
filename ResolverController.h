@@ -65,6 +65,15 @@ class ResolverController {
     // Return the current NAT64 prefix network, regardless of how it was discovered.
     int getPrefix64(unsigned netId, netdutils::IPPrefix* prefix);
 
+    // Ensure that the proxy server is bound to port 53.
+    int forceBindProxy();
+
+    // Ensure that the proxy server is unbound from port 53.
+    int forceUnbindProxy();
+
+    // Check whether the forwarding proxy can be bound to port 53.
+    bool canBindProxy() const;
+
     // Configure forwarding of dns packets from downstream ifindex to upstream {netid, uid}.
     int configureDnsForwarding(uint32_t ifindex, uint32_t netid, uint32_t uid);
 

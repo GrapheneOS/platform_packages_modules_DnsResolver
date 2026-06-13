@@ -32,8 +32,7 @@ using NameServersCallback =
 
 struct OpaqueServer;
 
-// Thread-safety: The Rust DnsProxyServer implementation is both Send and Sync and should thus be
-// safe to be accessed from multiple threads.
+// Thread-safety: All access to OpaqueServer is completely thread-safe.
 class DnsProxy {
   public:
     // Default constructor depending on DnsResolver global variables.
@@ -44,6 +43,9 @@ class DnsProxy {
     DnsProxy(DnsProxy const&) = delete;
     void operator=(DnsProxy const&) = delete;
 
+    int forceBind();
+    int forceUnbind();
+    bool canBind() const;
     int configureDnsForwarding(uint32_t ifindex, uint32_t netid, uint32_t uid);
     int stopDnsForwarding(uint32_t ifindex);
 

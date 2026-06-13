@@ -23,6 +23,7 @@
 
 #include "DnsResolver.h"
 #include "binder_util.h"
+#include "util.h"
 
 namespace android {
 namespace net {
@@ -32,10 +33,11 @@ using ::ndk::ScopedAStatus;
 
 namespace {
 
-#define ENFORCE_SYSTEM()                                      \
-    do {                                                      \
-        if (AIBinder_getCallingUid() == AID_SYSTEM) break;    \
-        return ScopedAStatus::fromExceptionCode(EX_SECURITY); \
+#define ENFORCE_PERMISSIONS()                                                        \
+    do {                                                                             \
+        uid_t uid = AIBinder_getCallingUid();                                        \
+        if (uid == AID_ROOT || uid == AID_SYSTEM || uid == AID_NETWORK_STACK) break; \
+        return ::ndk::ScopedAStatus::fromExceptionCode(EX_SECURITY);                 \
     } while (0)
 
 }  // namespace
@@ -48,7 +50,7 @@ ScopedAStatus DnsResolverUnstableService::isAlive(bool* alive) {
 ScopedAStatus DnsResolverUnstableService::setDnsForwarding(
         int32_t downstreamIfIndex,
         const std::optional<DnsForwardingParamsParcel>& forwardingParams) {
-    ENFORCE_SYSTEM();
+    ENFORCE_PERMISSIONS();
 
     int res;
     if (forwardingParams.has_value()) {
@@ -60,6 +62,28 @@ ScopedAStatus DnsResolverUnstableService::setDnsForwarding(
     }
 
     return statusFromErrcode(res);
+}
+
+::ndk::ScopedAStatus DnsResolverUnstableService::forceBindProxy() {
+    bool isDebuggableAndRoot = AIBinder_getCallingUid() == AID_ROOT && isDebuggable();
+    if (!isDebuggableAndRoot) {
+        return ::ndk::ScopedAStatus::fromExceptionCode(EX_SECURITY);
+    }
+
+    int res = gDnsResolv->resolverCtrl.forceBindProxy();
+    return statusFromErrcode(res);
+}
+
+::ndk::ScopedAStatus DnsResolverUnstableService::forceUnbindProxy() {
+    ENFORCE_PERMISSIONS();
+    int res = gDnsResolv->resolverCtrl.forceUnbindProxy();
+    return statusFromErrcode(res);
+}
+
+::ndk::ScopedAStatus DnsResolverUnstableService::canBindProxy(bool* _aidl_return) {
+    ENFORCE_PERMISSIONS();
+    *_aidl_return = gDnsResolv->resolverCtrl.canBindProxy();
+    return ::ndk::ScopedAStatus::ok();
 }
 
 }  // namespace net

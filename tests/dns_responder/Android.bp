@@ -27,6 +27,7 @@ cc_test_library {
     ],
     static_libs: [
         "dnsresolver_aidl_interface-lateststable-ndk",
+        "dnsresolver_unstable_aidl_interface-ndk",
         "libcrypto_static",
         "libnetdutils",
         "libssl",

@@ -291,6 +291,21 @@ int ResolverController::getPrefix64(unsigned netId, netdutils::IPPrefix* prefix)
     return 0;
 }
 
+int ResolverController::forceBindProxy() {
+    // TODO(b/500252905)
+    return 0;
+}
+
+int ResolverController::forceUnbindProxy() {
+    // TODO(b/500252905)
+    return 0;
+}
+
+bool ResolverController::canBindProxy() const {
+    // TODO(b/500252905)
+    return false;
+}
+
 int ResolverController::configureDnsForwarding(uint32_t ifindex, uint32_t netid, uint32_t uid) {
     return mDnsProxy->configureDnsForwarding(ifindex, netid, uid);
 }

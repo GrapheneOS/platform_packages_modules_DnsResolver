@@ -49,4 +49,35 @@ interface IDnsResolverUnstable {
     */
     void setDnsForwarding(
         int downstreamIfIndex, in @nullable DnsForwardingParamsParcel upstreamParams);
+
+    /**
+     * Forcibly bind the DNS proxy.
+     *
+     * This function can only be called by integration tests to restart the proxy after it has been
+     * forcibly closed. This function is NOT SAFE to call from production code whenever arbitrary
+     * user processes are running, as it may temporarily overwrite the value of
+     * {@code ip_unprivileged_port_start}.
+     */
+    void forceBindProxy();
+
+    /**
+     * Stops the DNS proxy, closing any open ports to {@code 53}.
+     *
+     * This is intended to forcibly close the proxy on devices which require writing to
+     * {@code ip_unprivileged_port_start} to bind to port {@code 53}. On these devices, this method
+     * must be called before dnsmasq can be started. If the proxy is already unbound, this function
+     * does nothing.
+     */
+    void forceUnbindProxy();
+
+    /**
+     * Returns {@code true} if the proxy is usable.
+     *
+     * This returns true if the device allows netd to bind to port 53 at will, or if the proxy
+     * already has an open listening socket on port 53. This returns false if the DNS proxy is not
+     * usable because the device does not allow binding to port 53 at will and the proxy was
+     * forcibly closed with {@link #forceUnbindProxy()}. If this function returns false, the proxy
+     * can still be started in integration tests run as root by calling {@link #forceBindProxy()}.
+     */
+    boolean canBindProxy();
 }
