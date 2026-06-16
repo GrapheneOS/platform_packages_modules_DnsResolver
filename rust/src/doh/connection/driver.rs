@@ -404,8 +404,14 @@ impl H3Driver {
     }
 
     fn handle_request(&mut self, request: Request) -> Result<()> {
-        info!("Handling DNS request on network {}, is_in_early_data={}, stats=[{:?}], peer_streams_left_bidi={}, peer_streams_left_uni={}",
-                self.driver.net_id, self.driver.quiche_conn.is_in_early_data(), self.driver.quiche_conn.stats(), self.driver.quiche_conn.peer_streams_left_bidi(), self.driver.quiche_conn.peer_streams_left_uni());
+        info!(
+            "Handling DNS request on network {}, is_in_early_data={}, stats=[{:?}], peer_streams_left_bidi={}, peer_streams_left_uni={}",
+            self.driver.net_id,
+            self.driver.quiche_conn.is_in_early_data(),
+            self.driver.quiche_conn.stats(),
+            self.driver.quiche_conn.peer_streams_left_bidi(),
+            self.driver.quiche_conn.peer_streams_left_uni()
+        );
         // If the request has already timed out, don't issue it to the server.
         if let Some(expiry) = request.expiry {
             if BootTime::now() > expiry {
@@ -474,6 +480,7 @@ impl H3Driver {
         Ok(())
     }
 
+    #[cfg(not(feature = "quiche_0_24"))]
     fn discard_datagram(&mut self, _flow_id: u64) -> Result<()> {
         loop {
             match self.h3_conn.recv_dgram(&mut self.driver.quiche_conn, self.driver.buffer.as_mut())
@@ -500,6 +507,7 @@ impl H3Driver {
             warn!("Received event {event:?} for stream_id {stream_id} without a request.");
         }
         match event {
+            #[cfg(not(feature = "quiche_0_24"))]
             h3::Event::Headers { list, has_body } => {
                 debug!(
                     "process_h3_event: h3::Event::Headers on stream ID {}, network {}",
@@ -510,6 +518,20 @@ impl H3Driver {
                     warn!("Re-using stream ID {stream_id} before it was completed.")
                 }
                 if !has_body {
+                    self.respond(stream_id);
+                }
+            }
+            #[cfg(feature = "quiche_0_24")]
+            h3::Event::Headers { list, more_frames } => {
+                debug!(
+                    "process_h3_event: h3::Event::Headers on stream ID {}, network {}",
+                    stream_id, self.driver.net_id
+                );
+                let stream = Stream::new(list);
+                if self.streams.insert(stream_id, stream).is_some() {
+                    warn!("Re-using stream ID {stream_id} before it was completed.")
+                }
+                if !more_frames {
                     self.respond(stream_id);
                 }
             }
@@ -537,6 +559,7 @@ impl H3Driver {
                 }
                 self.respond(stream_id);
             }
+            #[cfg(not(feature = "quiche_0_24"))]
             h3::Event::Datagram => {
                 warn!("Unexpected Datagram received");
                 // We don't care if something went wrong with the datagram, we didn't

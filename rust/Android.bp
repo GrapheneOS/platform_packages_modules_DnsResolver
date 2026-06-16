@@ -80,6 +80,23 @@ rust_ffi_static {
     min_sdk_version: "apex_inherit",
 }
 
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi_q24",
+    defaults: ["resolvrs_defaults"],
+    features: [
+        "android-ffi",
+        "doh",
+        "quiche_0_24",
+    ],
+    prefer_rlib: true,
+    rlibs: [
+        "libcxx",
+        "libquiche",
+    ],
+    apex_available: ["com.android.tethering"],
+    min_sdk_version: "apex_inherit",
+}
+
 cc_defaults {
     name: "libresolvrs_ffi_defaults",
     static_libs: ["libresolvrs_ffi"],
