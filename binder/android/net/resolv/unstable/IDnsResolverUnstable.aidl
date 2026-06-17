@@ -17,6 +17,7 @@
 package android.net.resolv.unstable;
 
 import android.net.resolv.unstable.DnsForwardingParamsParcel;
+import android.net.resolv.unstable.IDnsResolverUnstableCallback;
 
 // Use an explicit descriptor to ensure that AIDL calls continue to work when one side is jarjar'd.
 // This is necessary because of a security check: the server side will strip out objects if the
@@ -36,6 +37,8 @@ import android.net.resolv.unstable.DnsForwardingParamsParcel;
 /** @hide */
 interface IDnsResolverUnstable {
     boolean isAlive();
+
+    void setDnsResolverUnstableCallback(in IDnsResolverUnstableCallback callback);
 
     /**
     *  Sets DNS forwarding from a downstream interface with the specified parameters. Repeated calls

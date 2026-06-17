@@ -98,8 +98,6 @@ struct android_net_context {
 #define NET_CONTEXT_FLAG_USE_EDNS 0x00000002
 #define NET_CONTEXT_FLAG_USE_DNS_OVER_TLS 0x00000004
 
-// TODO: investigate having the resolver check permissions itself, either by adding support to
-// libbinder_ndk or by converting IPermissionController into a stable AIDL interface.
 typedef bool (*check_calling_permission_callback)(const char* permission);
 typedef void (*get_network_context_callback)(unsigned netid, uid_t uid,
                                              android_net_context* netcontext);
@@ -134,9 +132,13 @@ typedef bool (*evaluate_domain_name_callback)(
  * libraries with no ABI stability guarantees, such as libbinder.so.
  * As a temporary workaround, we keep these functions in netd and call them via
  * function pointers.
+ * All these callbacks are guaranteed non-null.
  */
 struct ResolverNetdCallbacks {
-    // the following are guaranteed non-null on Q+
+    // @deprecated: use checkCallingPermission instead.
+    // This callback only behaves correctly on threads currently processing a Binder IPC.
+    // Calling it on other threads (e.g. socket handlers) will check the permission
+    // of the resolver process itself, which always returns true.
     check_calling_permission_callback check_calling_permission;
     get_network_context_callback get_network_context;
     log_callback log;

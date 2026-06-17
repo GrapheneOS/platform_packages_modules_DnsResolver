@@ -122,7 +122,7 @@ bool queryingViaTls(unsigned dns_netid) {
     }
 }
 
-bool hasPermissionToBypassPrivateDns(unsigned netid, uid_t uid) {
+bool hasPermissionToBypassPrivateDns(unsigned netid, uid_t uid, pid_t pid) {
     static_assert(AID_SYSTEM >= 0 && AID_SYSTEM < FIRST_APPLICATION_UID,
                   "Calls from AID_SYSTEM must not result in a permission check to avoid deadlock.");
     if (uid >= 0 && uid < FIRST_APPLICATION_UID) {
@@ -136,7 +136,7 @@ bool hasPermissionToBypassPrivateDns(unsigned netid, uid_t uid) {
     for (const char* const permission :
          {PERM_CONNECTIVITY_USE_RESTRICTED_NETWORKS, PERM_NETWORK_BYPASS_PRIVATE_DNS,
           PERM_MAINLINE_NETWORK_STACK}) {
-        if (gResNetdCallbacks.check_calling_permission(permission)) {
+        if (checkCallingPermission(permission, pid, uid)) {
             return true;
         }
     }
@@ -145,7 +145,7 @@ bool hasPermissionToBypassPrivateDns(unsigned netid, uid_t uid) {
 
 void maybeFixupNetContext(android_net_context* ctx, pid_t pid) {
     if (requestingUseLocalNameservers(ctx->flags) &&
-        !hasPermissionToBypassPrivateDns(ctx->dns_netid, ctx->uid)) {
+        !hasPermissionToBypassPrivateDns(ctx->dns_netid, ctx->uid, pid)) {
         // Not permitted; clear the flag.
         ctx->flags &= ~NET_CONTEXT_FLAG_USE_LOCAL_NAMESERVERS;
     }

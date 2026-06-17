@@ -33,6 +33,12 @@ using ::ndk::ScopedAStatus;
 
 namespace {
 
+#define ENFORCE_SYSTEM()                                                                    \
+    do {                                                                                    \
+        uid_t uid = AIBinder_getCallingUid();                                               \
+        if (uid != AID_SYSTEM) return ::ndk::ScopedAStatus::fromExceptionCode(EX_SECURITY); \
+    } while (0)
+
 #define ENFORCE_PERMISSIONS()                                                        \
     do {                                                                             \
         uid_t uid = AIBinder_getCallingUid();                                        \
@@ -41,6 +47,30 @@ namespace {
     } while (0)
 
 }  // namespace
+
+DnsResolverUnstableService& DnsResolverUnstableService::getInstance() {
+    static std::shared_ptr<DnsResolverUnstableService> unstableService =
+            ::ndk::SharedRefBase::make<DnsResolverUnstableService>();
+    return *unstableService;
+}
+
+ScopedAStatus DnsResolverUnstableService::setDnsResolverUnstableCallback(
+        const std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback>&
+                callback) {
+    ENFORCE_SYSTEM();
+    if (callback.get() == nullptr) {
+        return ScopedAStatus::fromExceptionCode(EX_NULL_POINTER);
+    }
+    std::lock_guard guard(mCallbackMutex);
+    mCallback = callback;
+    return ScopedAStatus::ok();
+}
+
+std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback>
+DnsResolverUnstableService::getCallback() {
+    std::lock_guard guard(mCallbackMutex);
+    return mCallback;
+}
 
 ScopedAStatus DnsResolverUnstableService::isAlive(bool* alive) {
     *alive = true;

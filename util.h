@@ -53,3 +53,9 @@ inline bool isAtLeastU() {
     const static bool isAtLeastU = android::modules::sdklevel::IsAtLeastU();
     return isAtLeastU;
 }
+
+namespace android {
+namespace net {
+bool checkCallingPermission(const char* permission, pid_t pid, uid_t uid);
+}
+}  // namespace android

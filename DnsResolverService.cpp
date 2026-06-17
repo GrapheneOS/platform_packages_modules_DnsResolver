@@ -151,21 +151,8 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
     pid_t pid = AIBinder_getCallingPid();
     uid_t uid = AIBinder_getCallingUid();
 
-    // If the caller is the system UID, don't check permissions.
-    // Otherwise, if the system server's binder thread pool is full, and all the threads are
-    // blocked on a thread that's waiting for us to complete, we deadlock. http://b/69389492
-    //
-    // From a security perspective, there is currently no difference, because:
-    // 1. The only permissions we check in netd's binder interface are CONNECTIVITY_INTERNAL
-    //    and NETWORK_STACK, which the system server always has (or MAINLINE_NETWORK_STACK, which
-    //    is equivalent to having both CONNECTIVITY_INTERNAL and NETWORK_STACK).
-    // 2. AID_SYSTEM always has all permissions. See ActivityManager#checkComponentPermission.
-    if (uid == AID_SYSTEM) {
-        return ::ndk::ScopedAStatus(AStatus_newOk());
-    }
-
     for (const char* permission : permissions) {
-        if (gResNetdCallbacks.check_calling_permission(permission)) {
+        if (checkCallingPermission(permission, pid, uid)) {
             return ::ndk::ScopedAStatus(AStatus_newOk());
         }
     }
@@ -336,9 +323,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
                 "Usage of getUnstableInterface() is reserved by com.android.tethering module");
     }
 
-    static std::shared_ptr<DnsResolverUnstableService> unstableService =
-            ::ndk::SharedRefBase::make<DnsResolverUnstableService>();
-    *_aidl_return = unstableService->asBinder();
+    *_aidl_return = DnsResolverUnstableService::getInstance().asBinder();
 
     return ::ndk::ScopedAStatus::ok();
 }
