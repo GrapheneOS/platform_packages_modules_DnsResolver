@@ -24,6 +24,7 @@
 #include "DnsResolverService.h"
 #include "DnsTlsDispatcher.h"
 #include "PrivateDnsConfiguration.h"
+#include "doh.h"
 #include "netd_resolv/resolv.h"
 #include "res_debug.h"
 #include "util.h"
@@ -39,6 +40,7 @@ bool resolv_init(const ResolverNetdCallbacks* callbacks) {
     android::base::InitLogging(/*argv=*/nullptr);
     LOG(INFO) << __func__ << ": Initializing resolver";
     const bool isDebug = isDebuggable();
+    loadDohLib();
     resolv_set_log_severity(isDebug ? android::base::INFO : android::base::WARNING);
     doh_init_logger(isDebug ? DOH_LOG_LEVEL_INFO : DOH_LOG_LEVEL_WARN);
     android::net::gResNetdCallbacks = *callbacks;
@@ -53,10 +55,8 @@ namespace {
 
 bool verifyCallbacks() {
     // simple as everything must exist on R+ and we only support S+
-    return gResNetdCallbacks.check_calling_permission &&
-           gResNetdCallbacks.get_network_context &&
-           gResNetdCallbacks.log &&
-           gResNetdCallbacks.tagSocket &&
+    return gResNetdCallbacks.check_calling_permission && gResNetdCallbacks.get_network_context &&
+           gResNetdCallbacks.log && gResNetdCallbacks.tagSocket &&
            gResNetdCallbacks.evaluate_domain_name;
 }
 

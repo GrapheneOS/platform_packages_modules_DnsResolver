@@ -70,7 +70,25 @@ rust_defaults {
 rust_ffi_static {
     name: "libresolvrs_ffi",
     defaults: ["resolvrs_defaults"],
-    features: ["android-ffi"],
+    features: [
+        "android-ffi",
+        "dns_proxy",
+    ],
+    prefer_rlib: true,
+    rlibs: [
+        "libcxx",
+    ],
+    apex_available: ["com.android.tethering"],
+    min_sdk_version: "apex_inherit",
+}
+
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi",
+    defaults: ["resolvrs_defaults"],
+    features: [
+        "android-ffi",
+        "doh",
+    ],
     prefer_rlib: true,
     rlibs: [
         "libcxx",
@@ -110,30 +128,12 @@ cc_defaults {
 cc_defaults {
     name: "libresolvrs_test_ffi_defaults",
     static_libs: ["libresolvrs_ffi"],
+    data_libs: ["libresolvrs_doh_ffi"],
     generated_headers: [
         "cxx-bridge-header",
         "libdns_proxy_cxx_bridge_header",
     ],
     generated_sources: ["libdns_proxy_cxx_bridge_source"],
-}
-
-rust_ffi_static {
-    name: "libresolvrs_test_ffi",
-    defaults: ["resolvrs_defaults"],
-    features: ["android-ffi"],
-    prefer_rlib: true,
-    rlibs: [
-        "libcxx",
-        "libquiche_static-0.17",
-    ],
-    shared_libs: [
-        "libstatssocket",
-    ],
-    apex_available: [
-        "apex_available:platform",
-        "com.android.tethering",
-    ],
-    min_sdk_version: "apex_inherit",
 }
 
 rust_test {
