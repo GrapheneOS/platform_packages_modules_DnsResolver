@@ -16,9 +16,13 @@
  */
 
 #include "util.h"
+#define LOG_TAG "resolv"
+#include <android-base/logging.h>
+#include "DnsResolverUnstableService.h"
 
 #include <android-base/format.h>
 #include <android-base/parseint.h>
+#include <private/android_filesystem_config.h>  // AID_SYSTEM
 #include <server_configurable_flags/get_flags.h>
 
 using android::base::ParseInt;
@@ -56,3 +60,37 @@ std::string timestampToString(const std::chrono::system_clock::time_point& ts) {
     int ms = duration_cast<milliseconds>(ts.time_since_epoch()).count() % 1000;
     return fmt::format("{}.{:03d}", buf, ms);
 }
+
+namespace android {
+namespace net {
+bool checkCallingPermission(const char* permission, pid_t pid, uid_t uid) {
+    // If the caller is the system UID, don't check permissions.
+    // Otherwise, if the system server's binder thread pool is full, and all the threads are
+    // blocked on a thread that's waiting for us to complete, we deadlock. http://b/69389492
+    //
+    // From a security perspective, there is currently no difference, because:
+    // 1. The only permissions we check in netd's binder interface are CONNECTIVITY_INTERNAL
+    //    and NETWORK_STACK, which the system server always has (or MAINLINE_NETWORK_STACK, which
+    //    is equivalent to having both CONNECTIVITY_INTERNAL and NETWORK_STACK).
+    // 2. AID_SYSTEM always has all permissions. See ActivityManager#checkComponentPermission.
+    if (uid == AID_SYSTEM) {
+        return true;
+    }
+
+    auto callback = DnsResolverUnstableService::getInstance().getCallback();
+    if (callback == nullptr) {
+        LOG(ERROR) << "setDnsResolverUnstableCallback not called, can't check permissions";
+        return false;
+    }
+    bool hasPerm = false;
+    auto status = callback->checkPermission(permission, pid, uid, &hasPerm);
+    if (!status.isOk()) {
+        LOG(ERROR) << "IDnsResolverUnstableCallback::checkPermission failed: "
+                   << status.getMessage();
+        return false;
+    }
+    return hasPerm;
+}
+
+}  // namespace net
+}  // namespace android
