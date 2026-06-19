@@ -53,7 +53,7 @@ mod cpp2rust {
         unsafe fn ffi_proxy_server_free(server: *mut OpaqueServer);
 
         fn ffi_configure_forwarding(self: &OpaqueServer, ifindex: u32, netid: u32, uid: u32)
-            -> i32;
+        -> i32;
         fn ffi_stop_forwarding(self: &OpaqueServer, ifindex: u32) -> i32;
     }
 }
@@ -102,7 +102,13 @@ fn ffi_proxy_server_new(
     get_name_servers_cb: UniquePtr<cpp2rust::NameServersCallback>,
 ) -> *mut OpaqueServer {
     let network_context = ResolverCallbacks { get_dns_mark_cb, get_name_servers_cb };
-    Box::into_raw(Box::new(OpaqueServer::open(network_context).unwrap()))
+    match OpaqueServer::open(network_context) {
+        Ok(server) => Box::into_raw(Box::new(server)),
+        Err(e) => {
+            log::error!("{e}");
+            std::ptr::null_mut()
+        }
+    }
 }
 
 unsafe fn ffi_proxy_server_free(server: *mut OpaqueServer) {
