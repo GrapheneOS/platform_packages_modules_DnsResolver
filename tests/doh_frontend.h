@@ -50,6 +50,7 @@ class DohFrontend {
 
     // Returns the number of received DoH queries.
     int queries() const;
+    bool waitForQueries(int expected_count) const;
 
     // Returns the number of accepted DoH connections.
     int connections() const;
