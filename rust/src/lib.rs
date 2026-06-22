@@ -13,7 +13,5 @@
 // limitations under the License.
 
 //! Crate that contains all resolver-related Rust code.
-#[cfg(feature = "dns_proxy")]
 mod dns_proxy;
-#[cfg(feature = "doh")]
 mod doh;
