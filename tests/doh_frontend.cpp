@@ -110,6 +110,18 @@ int DohFrontend::earlyDataConnections() const {
     return stats.early_data_connections;
 }
 
+bool DohFrontend::waitForQueries(int expected_count) const {
+    android::base::Timer t;
+    while (t.duration() < kEventTimeoutMs) {
+        if (queries() >= expected_count) {
+            std::this_thread::sleep_for(kRetryIntervalMs);
+            return true;
+        }
+        std::this_thread::sleep_for(kRetryIntervalMs);
+    }
+    return false;
+}
+
 void DohFrontend::clearQueries() {
     std::lock_guard guard(mMutex);
     if (mRustDoh) {
