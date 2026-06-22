@@ -220,24 +220,16 @@ class PrivateDnsConfiguration {
                     .withInitialRetransmissionTime(std::chrono::seconds(60))
                     .withMaximumRetransmissionTime(std::chrono::seconds(3600));
 
-    struct DohIdentity {
+    struct DohServer {
         std::string httpsTemplate;
         std::string ipAddr;
         std::string host;
         Validation status;
-        bool operator<(const DohIdentity& other) const {
+        bool operator<(const DohServer& other) const {
             return std::tie(ipAddr, host) < std::tie(other.ipAddr, other.host);
         }
-        bool operator==(const DohIdentity& other) const {
+        bool operator==(const DohServer& other) const {
             return std::tie(ipAddr, host) == std::tie(other.ipAddr, other.host);
-        }
-        bool operator<(const ServerIdentity& other) const {
-            std::string otherIp = other.sockaddr.ip().toString();
-            return std::tie(ipAddr, host) < std::tie(otherIp, other.provider);
-        }
-        bool operator==(const ServerIdentity& other) const {
-            std::string otherIp = other.sockaddr.ip().toString();
-            return std::tie(ipAddr, host) == std::tie(otherIp, other.provider);
         }
     };
 
@@ -248,8 +240,8 @@ class PrivateDnsConfiguration {
         std::string httpsTemplate;
         bool requireRootPermission;
 
-        base::Result<DohIdentity> getDohIdentity(const std::vector<std::string>& sortedValidIps,
-                                                 const std::string& host) const {
+        base::Result<DohServer> getDohServer(const std::vector<std::string>& sortedValidIps,
+                                             const std::string& host) const {
             // If the private DNS hostname is known, `sortedValidIps` are the IP addresses
             // resolved from the hostname, and hostname verification will be performed during
             // TLS handshake to ensure the validity of the server, so it's not necessary to
@@ -258,21 +250,21 @@ class PrivateDnsConfiguration {
                 if (this->host != host) return Errorf("host {} not matched", host);
                 if (!sortedValidIps.empty()) {
                     const auto& ip = sortedValidIps[0];
-                    LOG(INFO) << fmt::format("getDohIdentity: {} {}", ip, host);
-                    return DohIdentity{httpsTemplate, ip, host, Validation::in_process};
+                    LOG(INFO) << fmt::format("getDohServer: {} {}", ip, host);
+                    return DohServer{httpsTemplate, ip, host, Validation::in_process};
                 }
             }
             for (const auto& ip : sortedValidIps) {
                 if (ips.find(ip) == ips.end()) continue;
-                LOG(INFO) << fmt::format("getDohIdentity: {} {}", ip, host);
-                return DohIdentity{httpsTemplate, ip, host, Validation::in_process};
+                LOG(INFO) << fmt::format("getDohServer: {} {}", ip, host);
+                return DohServer{httpsTemplate, ip, host, Validation::in_process};
             }
             return Errorf("server not matched");
         };
     };
 
     // TODO: Move below DoH relevant stuff into Rust implementation.
-    std::map<unsigned, DohIdentity> mDohTracker GUARDED_BY(mPrivateDnsLock);
+    std::map<unsigned, DohServer> mDohTracker GUARDED_BY(mPrivateDnsLock);
     std::array<DohProviderEntry, 5> mAvailableDoHProviders = {{
             {"Google",
              {"2001:4860:4860::8888", "2001:4860:4860::8844", "8.8.8.8", "8.8.4.4"},
@@ -305,12 +297,12 @@ class PrivateDnsConfiguration {
              false},
     }};
 
-    // Makes a DohIdentity if
+    // Makes a DohServer if
     //   1. `dohParams` has some valid value, or
     //   2. `servers` and `name` match up `mAvailableDoHProviders`.
-    base::Result<DohIdentity> makeDohIdentity(const std::vector<std::string>& servers,
-                                              const std::string& name,
-                                              const std::optional<DohParamsParcel> dohParams) const
+    base::Result<DohServer> makeDohServer(const std::vector<std::string>& servers,
+                                          const std::string& name,
+                                          const std::optional<DohParamsParcel> dohParams) const
             REQUIRES(mPrivateDnsLock);
 
     // For the metrics. Store the current DNS server list in the same order as what is passed

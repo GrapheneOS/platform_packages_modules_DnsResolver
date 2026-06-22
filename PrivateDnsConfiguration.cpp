@@ -610,7 +610,7 @@ int PrivateDnsConfiguration::setDoh(int32_t netId, uint32_t mark,
     // Sort the input servers to prefer IPv6.
     const std::vector<std::string> sortedServers = sortServers(servers);
 
-    const auto& doh = makeDohIdentity(sortedServers, name, dohParams);
+    const auto& doh = makeDohServer(sortedServers, name, dohParams);
     if (!doh.has_value()) {
         LOG(INFO) << __func__ << ": No suitable DoH server found";
         clearDoh(netId);
@@ -650,7 +650,7 @@ void PrivateDnsConfiguration::clearDoh(unsigned netId) {
     resolv_stats_set_addrs(netId, PROTO_DOH, {}, kDohPort);
 }
 
-base::Result<PrivateDnsConfiguration::DohIdentity> PrivateDnsConfiguration::makeDohIdentity(
+base::Result<PrivateDnsConfiguration::DohServer> PrivateDnsConfiguration::makeDohServer(
         const std::vector<std::string>& servers, const std::string& name,
         const std::optional<DohParamsParcel> dohParams) const {
     // 1. Use the DoH servers discovered from DDR.
@@ -660,7 +660,7 @@ base::Result<PrivateDnsConfiguration::DohIdentity> PrivateDnsConfiguration::make
         dohParams->dohpath == "/dns-query{?dns}") {
         // Sort the servers to prefer IPv6.
         const std::vector<std::string> sortedServers = sortServers(dohParams->ips);
-        return DohIdentity{
+        return DohServer{
                 .httpsTemplate = fmt::format("https://{}/dns-query", dohParams->name),
                 .ipAddr = sortedServers[0],
                 .host = dohParams->name,
@@ -671,7 +671,7 @@ base::Result<PrivateDnsConfiguration::DohIdentity> PrivateDnsConfiguration::make
     // 2. If DDR is not supported/enabled (dohParams unset), look up `mAvailableDoHProviders`.
     if (!dohParams) {
         for (const auto& entry : mAvailableDoHProviders) {
-            const auto& dohId = entry.getDohIdentity(servers, name);
+            const auto& dohId = entry.getDohServer(servers, name);
             if (!dohId.has_value()) continue;
 
             // Since the DnsResolver is expected to be configured by the system server, add the
@@ -682,7 +682,7 @@ base::Result<PrivateDnsConfiguration::DohIdentity> PrivateDnsConfiguration::make
         }
     }
 
-    return Errorf("Cannot make a DohIdentity from current DNS configuration");
+    return Errorf("Cannot make a DohServer from current DNS configuration");
 }
 
 ssize_t PrivateDnsConfiguration::dohQuery(unsigned netId, const Slice query, const Slice answer,
@@ -745,7 +745,11 @@ bool PrivateDnsConfiguration::needReportEvent(uint32_t netId, ServerIdentity ide
         case kDotPort: {
             auto it = mDohTracker.find(netId);
             if (it == mDohTracker.end()) return true;
-            if (it->second == identity && it->second.status == Validation::success) {
+            if (identity.sockaddr.ip().toString() == it->second.ipAddr &&
+                // Note that the event will still be reported if the DoT server is upgraded via
+                // opportunistic mode without a provider name.
+                identity.provider == it->second.host &&
+                it->second.status == Validation::success) {
                 LOG(DEBUG) << __func__
                            << ": Skip reporting DoT validation failure event, server addr: "
                            << identity.sockaddr.ip().toString();
