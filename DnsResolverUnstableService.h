@@ -2,6 +2,8 @@
 
 #include <aidl/android/net/resolv/unstable/BnDnsResolverUnstable.h>
 #include <aidl/android/net/resolv/unstable/IDnsResolverUnstableCallback.h>
+#include <aidl/android/net/resolv/unstable/QueryParamsParcel.h>
+#include <aidl/android/net/resolv/unstable/ResolverParamsParcel.h>
 #include <memory>
 #include <mutex>
 
@@ -25,6 +27,11 @@ class DnsResolverUnstableService
     ::ndk::ScopedAStatus forceBindProxy() override;
     ::ndk::ScopedAStatus forceUnbindProxy() override;
     ::ndk::ScopedAStatus canBindProxy(bool* _aidl_return) override;
+    ::ndk::ScopedAStatus setQueryParamsListForNetwork(
+            int32_t netId,
+            const ::aidl::android::net::resolv::unstable::ResolverParamsParcel& resolverParams,
+            const std::vector<::aidl::android::net::resolv::unstable::QueryParamsParcel>&
+                    queryParamsList) override;
 
     static DnsResolverUnstableService& getInstance();
 

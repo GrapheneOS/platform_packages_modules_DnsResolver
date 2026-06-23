@@ -18,6 +18,8 @@ package android.net.resolv.unstable;
 
 import android.net.resolv.unstable.DnsForwardingParamsParcel;
 import android.net.resolv.unstable.IDnsResolverUnstableCallback;
+import android.net.resolv.unstable.QueryParamsParcel;
+import android.net.resolv.unstable.ResolverParamsParcel;
 
 // Use an explicit descriptor to ensure that AIDL calls continue to work when one side is jarjar'd.
 // This is necessary because of a security check: the server side will strip out objects if the
@@ -41,17 +43,17 @@ interface IDnsResolverUnstable {
     void setDnsResolverUnstableCallback(in IDnsResolverUnstableCallback callback);
 
     /**
-    *  Sets DNS forwarding from a downstream interface with the specified parameters. Repeated calls
-    *  on the same interface will update its upstream configuration with new parameters. When a null
-    *  upstream parameter is passed, the forwarding on the downstream interface is stopped.
-    *
-    *  @param downstreamIfIndex the interface index of the interface of the downstream network.
-    *  @param upstreamParams the parameter of the upstream for sending DNS queries.
-    *  @throws ServiceSpecificException in case of failure, with an error code corresponding to the
-    *          unix errno or a specific value defined for each error variant.
-    */
+     * Sets DNS forwarding from a downstream interface with the specified parameters. Repeated calls
+     * on the same interface will update its upstream configuration with new parameters. When a null
+     * upstream parameter is passed, the forwarding on the downstream interface is stopped.
+     *
+     * @param downstreamIfIndex the interface index of the interface of the downstream network.
+     * @param upstreamParams the parameter of the upstream for sending DNS queries.
+     * @throws ServiceSpecificException in case of failure, with an error code corresponding to the
+     *         unix errno or a specific value defined for each error variant.
+     */
     void setDnsForwarding(
-        int downstreamIfIndex, in @nullable DnsForwardingParamsParcel upstreamParams);
+            int downstreamIfIndex, in @nullable DnsForwardingParamsParcel upstreamParams);
 
     /**
      * Forcibly bind the DNS proxy.
@@ -83,4 +85,16 @@ interface IDnsResolverUnstable {
      * can still be started in integration tests run as root by calling {@link #forceBindProxy()}.
      */
     boolean canBindProxy();
+
+    /**
+     * Sets the list of query parameters for private DNS configurations for a network.
+     *
+     * @param netId the network ID.
+     * @param resolverParams resolver parameters for the network.
+     * @param queryParamsList list of query parameters.
+     */
+    void setQueryParamsListForNetwork(
+        int netId,
+        in ResolverParamsParcel resolverParams,
+        in QueryParamsParcel[] queryParamsList);
 }
