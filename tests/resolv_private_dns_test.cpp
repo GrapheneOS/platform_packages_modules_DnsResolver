@@ -304,9 +304,10 @@ class BasePrivateDnsTest : public BaseTest {
     };
 
     void expectQueries(int dnsQueries, int dotQueries, int dohQueries) {
-        EXPECT_EQ(dns.queries().size(), static_cast<size_t>(dnsQueries));
-        EXPECT_EQ(dot.queries(), dotQueries);
-        EXPECT_EQ(doh.queries(), dohQueries);
+        EXPECT_EQ(dns.queries().size(), static_cast<size_t>(dnsQueries))
+                << "Queries: " << dns.dumpQueries();
+        EXPECT_EQ(dot.queries(), dotQueries) << "Queries: " << dot_backend.dumpQueries();
+        EXPECT_EQ(doh.queries(), dohQueries) << "Queries: " << doh_backend.dumpQueries();
     }
 
     // Used when a DoH probe is sent while the DoH server doesn't respond.
