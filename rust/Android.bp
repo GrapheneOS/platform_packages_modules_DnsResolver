@@ -70,12 +70,35 @@ rust_defaults {
 rust_ffi_static {
     name: "libresolvrs_ffi",
     defaults: ["resolvrs_defaults"],
-    features: ["android-ffi"],
+    features: [
+        "android-ffi",
+        "dns_proxy",
+    ],
+    prefer_rlib: true,
+    rlibs: [
+        "libcxx",
+    ],
+    apex_available: ["com.android.tethering"],
+    min_sdk_version: "apex_inherit",
+}
+
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi",
+    defaults: ["resolvrs_defaults"],
+    features: [
+        "android-ffi",
+        "doh",
+    ],
     prefer_rlib: true,
     rlibs: [
         "libcxx",
         "libquiche-0.17",
     ],
+    sanitize: {
+        // fuzzer: true breaks dependents of resolv_fuzzer_defaults. The fuzzers
+        // don't actually use DoH functions, so we don't lose anything valuable.
+        fuzzer: false,
+    },
     apex_available: ["com.android.tethering"],
     min_sdk_version: "apex_inherit",
 }
@@ -93,6 +116,11 @@ rust_ffi_shared {
         "libcxx",
         "libquiche",
     ],
+    sanitize: {
+        // fuzzer: true breaks dependents of resolv_fuzzer_defaults. The fuzzers
+        // don't actually use DoH functions, so we don't lose anything valuable.
+        fuzzer: false,
+    },
     apex_available: ["com.android.tethering"],
     min_sdk_version: "apex_inherit",
 }
@@ -110,30 +138,25 @@ cc_defaults {
 cc_defaults {
     name: "libresolvrs_test_ffi_defaults",
     static_libs: ["libresolvrs_ffi"],
+    // Avoid using data_libs here: when building distribution archives (m dist),
+    // Soong checks that any libs therein have unique names, regardless of where
+    // in the file tree they are. Unlike shared_libs, data_libs maps to
+    // LOCAL_TEST_DATA, which copies libraries into isolated per-test folders
+    // (testcases/<test_name>/.../*.so) and registers every per-test copy for
+    // flat top-level dist packaging (filepath.Base). When multiple test modules
+    // declare data_libs, dist reports conflicting source paths.
+    //
+    // Instead, we rely on test_configs which are responsible for pushing the
+    // (single) lib file into the correct location on test execution.
+    shared_libs: [
+        "libresolvrs_doh_ffi",
+        "libresolvrs_doh_ffi_q24",
+    ],
     generated_headers: [
         "cxx-bridge-header",
         "libdns_proxy_cxx_bridge_header",
     ],
     generated_sources: ["libdns_proxy_cxx_bridge_source"],
-}
-
-rust_ffi_static {
-    name: "libresolvrs_test_ffi",
-    defaults: ["resolvrs_defaults"],
-    features: ["android-ffi"],
-    prefer_rlib: true,
-    rlibs: [
-        "libcxx",
-        "libquiche_static-0.17",
-    ],
-    shared_libs: [
-        "libstatssocket",
-    ],
-    apex_available: [
-        "apex_available:platform",
-        "com.android.tethering",
-    ],
-    min_sdk_version: "apex_inherit",
 }
 
 rust_test {
