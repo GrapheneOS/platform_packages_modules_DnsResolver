@@ -241,6 +241,18 @@ int ResolverController::setResolverConfiguration(const ResolverParamsParcel& res
     return resolv_set_nameservers(resolverParams);
 }
 
+int ResolverController::setQueryParamsAssignmentsForNetwork(
+        int32_t netId,
+        const std::vector<aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel>&
+                queryParamsAssignments) {
+    if (!has_named_cache(netId)) {
+        return -ENOENT;
+    }
+    auto& privateDnsConfiguration = PrivateDnsConfiguration::getInstance();
+    return privateDnsConfiguration.setQueryParamsAssignmentsForNetwork(netId,
+                                                                       queryParamsAssignments);
+}
+
 int ResolverController::getResolverInfo(int32_t netId, std::vector<std::string>* servers,
                                         std::vector<std::string>* domains,
                                         std::vector<std::string>* tlsServers,

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include <aidl/android/net/resolv/aidl/DohParamsParcel.h>
+#include <aidl/android/net/resolv/unstable/QueryParamsAssignmentParcel.h>
 
 #include <android-base/format.h>
 #include <android-base/logging.h>
@@ -120,6 +121,11 @@ class PrivateDnsConfiguration {
             const std::string& caCert, const std::optional<DohParamsParcel> dohParams)
             EXCLUDES(mPrivateDnsLock);
 
+    int setQueryParamsAssignmentsForNetwork(
+            int32_t netId,
+            const std::vector<aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel>&
+                    queryParamsAssignments) EXCLUDES(mPrivateDnsLock);
+
     void initDoh() EXCLUDES(mPrivateDnsLock);
 
     PrivateDnsStatus getStatus(unsigned netId) const EXCLUDES(mPrivateDnsLock);
@@ -191,6 +197,9 @@ class PrivateDnsConfiguration {
 
     mutable std::mutex mPrivateDnsLock;
     std::map<unsigned, PrivateDnsMode> mPrivateDnsModes GUARDED_BY(mPrivateDnsLock);
+    std::map<unsigned,
+             std::vector<aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel>>
+            mQueryParamsAssignments GUARDED_BY(mPrivateDnsLock);
 
     // Contains all servers for a network, along with their current validation status.
     // In case a server is removed due to a configuration change, it remains in this map,

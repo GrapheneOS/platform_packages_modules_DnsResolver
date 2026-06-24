@@ -32,6 +32,10 @@ class DnsResolverUnstableService
             const ::aidl::android::net::resolv::unstable::ResolverParamsParcel& resolverParams,
             const std::vector<::aidl::android::net::resolv::unstable::QueryParamsParcel>&
                     queryParamsList) override;
+    ::ndk::ScopedAStatus setQueryParamsAssignmentsForNetwork(
+            int32_t netId,
+            const std::vector<aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel>&
+                    assignments) override;
 
     static DnsResolverUnstableService& getInstance();
 

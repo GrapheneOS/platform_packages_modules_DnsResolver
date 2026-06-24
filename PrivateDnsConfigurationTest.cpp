@@ -34,6 +34,9 @@ using namespace std::chrono_literals;
 class PrivateDnsConfigurationTest : public NetNativeTestBase {
   public:
     using ServerIdentity = PrivateDnsConfiguration::ServerIdentity;
+    using ConfigPriority = aidl::android::net::resolv::unstable::ConfigPriority;
+    using QueryParamsAssignmentParcel =
+            aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel;
 
     class WrappedPrivateDnsConfiguration : public PrivateDnsConfiguration {
       public:
@@ -83,34 +86,35 @@ class PrivateDnsConfigurationTest : public NetNativeTestBase {
         // This is to ensure that tests can monitor how many validation threads are running. Tests
         // must wait until every validation thread finishes.
         ON_CALL(mObserver, onValidationStateUpdate)
-                .WillByDefault([&](const std::string& server, Validation validation,
-                                   uint32_t netId) {
-                    // Do not update the state of mObserver if it is not for the current netId. This
-                    // case may happen when the validation is still running from previous tests
-                    // while the current test is running.
-                    if (netId != mNetId) {
-                        LOG(WARNING) << "NetId mismatch: " << netId << " != " << mNetId;
-                        return;
-                    }
+                .WillByDefault(
+                        [&](const std::string& server, Validation validation, uint32_t netId) {
+                            // Do not update the state of mObserver if it is not for the current
+                            // netId. This case may happen when the validation is still running from
+                            // previous tests while the current test is running.
+                            if (netId != mNetId) {
+                                LOG(WARNING) << "NetId mismatch: " << netId << " != " << mNetId;
+                                return;
+                            }
 
-                    std::lock_guard guard(mObserver.lock);
-                    if (validation == Validation::in_process) {
-                        auto it = mObserver.serverStateMap.find(server);
-                        if (it == mObserver.serverStateMap.end() ||
-                            it->second != Validation::in_process) {
-                            // Increment runningThreads only when receive the first in_process
-                            // notification. The rest of the continuous in_process notifications
-                            // are due to probe retry which runs on the same thread.
-                            // TODO: consider adding onValidationThreadStart() and
-                            // onValidationThreadEnd() callbacks.
-                            mObserver.runningThreads++;
-                        }
-                    } else if (validation == Validation::success ||
-                               validation == Validation::fail) {
-                        mObserver.runningThreads--;
-                    }
-                    mObserver.serverStateMap[server] = validation;
-                });
+                            std::lock_guard guard(mObserver.lock);
+                            if (validation == Validation::in_process) {
+                                auto it = mObserver.serverStateMap.find(server);
+                                if (it == mObserver.serverStateMap.end() ||
+                                    it->second != Validation::in_process) {
+                                    // Increment runningThreads only when receive the first
+                                    // in_process notification. The rest of the continuous
+                                    // in_process notifications are due to probe retry which runs on
+                                    // the same thread.
+                                    // TODO: consider adding onValidationThreadStart() and
+                                    // onValidationThreadEnd() callbacks.
+                                    mObserver.runningThreads++;
+                                }
+                            } else if (validation == Validation::success ||
+                                       validation == Validation::fail) {
+                                mObserver.runningThreads--;
+                            }
+                            mObserver.serverStateMap[server] = validation;
+                        });
 
         // Create a NetConfig for stats.
         EXPECT_EQ(0, resolv_create_cache_for_net(mNetId));
@@ -174,6 +178,16 @@ class PrivateDnsConfigurationTest : public NetNativeTestBase {
         return mPdc.getDotServer(identity, netId).ok();
     }
 
+    std::vector<aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel>
+    getQueryParamsAssignments(unsigned netId) {
+        std::lock_guard guard(mPdc.mPrivateDnsLock);
+        if (const auto it = mPdc.mQueryParamsAssignments.find(netId);
+            it != mPdc.mQueryParamsAssignments.end()) {
+            return it->second;
+        }
+        return {};
+    }
+
     static void setLogLevelsToDebug() {
         __system_property_get(kResolvTag, logLevelResolv);
         __system_property_get(kDnsResponderTag, logLevelDnsResponder);
@@ -189,7 +203,6 @@ class PrivateDnsConfigurationTest : public NetNativeTestBase {
         __system_property_set(kDnsResponderTag, logLevelDnsResponder);
         __system_property_set(kDnsTlsFrontendTag, logLevelDnsTlsFrontend);
     }
-
 
     static void startServersIfNotRunning() {
         if (!tls1.running()) {
@@ -270,7 +283,6 @@ TEST_F(PrivateDnsConfigurationTest, Revalidation_Opportunistic) {
     EXPECT_CALL(mObserver, onValidationStateUpdate(kServer1, Validation::in_process, mNetId));
     EXPECT_CALL(mObserver, onValidationStateUpdate(kServer1, Validation::success, mNetId));
 
-
     EXPECT_EQ(mPdc.set(mNetId, kMark, {}, {kServer1}), 0);
     expectPrivateDnsStatus(PrivateDnsMode::OPPORTUNISTIC);
 
@@ -293,11 +305,9 @@ TEST_F(PrivateDnsConfigurationTest, Revalidation_Opportunistic) {
     backend.stopServer();
     EXPECT_TRUE(mPdc.requestDotValidation(mNetId, ServerIdentity(server), kMark).ok());
 
-
     t.join();
     expectPrivateDnsStatus(PrivateDnsMode::OPPORTUNISTIC);
     ASSERT_TRUE(PollForCondition([&]() { return mObserver.runningThreads == 0; }));
-
 }
 
 TEST_F(PrivateDnsConfigurationTest, ValidationBlock) {
@@ -537,6 +547,34 @@ TEST_F(PrivateDnsConfigurationTest, GetStatusForMetrics) {
     EXPECT_THAT(event, NetworkDnsServerSupportEq(expectedEvent));
 
     tls2.startServer();
+}
+
+TEST_F(PrivateDnsConfigurationTest, SetQueryParamsAssignments) {
+    const std::vector<QueryParamsAssignmentParcel>& assignments = {
+            {.startUid = 1000,
+             .endUid = 2000,
+             .priority = ConfigPriority::PRIORITY_USER,
+             .configId = 1},
+            {.startUid = 3000,
+             .endUid = 4000,
+             .priority = ConfigPriority::PRIORITY_APP,
+             .configId = 2}};
+
+    EXPECT_EQ(mPdc.setQueryParamsAssignmentsForNetwork(mNetId, assignments), 0);
+
+    auto storedAssignments = getQueryParamsAssignments(mNetId);
+    ASSERT_EQ(storedAssignments.size(), 2U);
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_EQ(storedAssignments[i].startUid, assignments[i].startUid);
+        EXPECT_EQ(storedAssignments[i].endUid, assignments[i].endUid);
+        EXPECT_EQ(storedAssignments[i].priority, assignments[i].priority);
+        EXPECT_EQ(storedAssignments[i].configId, assignments[i].configId);
+    }
+
+    // Clear and verify
+    mPdc.clear(mNetId);
+    storedAssignments = getQueryParamsAssignments(mNetId);
+    EXPECT_TRUE(storedAssignments.empty());
 }
 
 // TODO: add ValidationFail_Strict test.

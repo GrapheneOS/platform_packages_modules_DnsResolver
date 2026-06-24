@@ -18,6 +18,7 @@ package android.net.resolv.unstable;
 
 import android.net.resolv.unstable.DnsForwardingParamsParcel;
 import android.net.resolv.unstable.IDnsResolverUnstableCallback;
+import android.net.resolv.unstable.QueryParamsAssignmentParcel;
 import android.net.resolv.unstable.QueryParamsParcel;
 import android.net.resolv.unstable.ResolverParamsParcel;
 
@@ -93,8 +94,16 @@ interface IDnsResolverUnstable {
      * @param resolverParams resolver parameters for the network.
      * @param queryParamsList list of query parameters.
      */
-    void setQueryParamsListForNetwork(
-        int netId,
-        in ResolverParamsParcel resolverParams,
-        in QueryParamsParcel[] queryParamsList);
+    void setQueryParamsListForNetwork(int netId, in ResolverParamsParcel resolverParams,
+            in QueryParamsParcel[] queryParamsList);
+
+    /**
+     * Sets the query parameters assignments for a network. The assignments map UID ranges to
+     * specific priorities and configuration IDs.
+     *
+     * @param netId the network ID to apply the assignments to.
+     * @param assignments the list of configuration assignments.
+     */
+    void setQueryParamsAssignmentsForNetwork(
+            int netId, in QueryParamsAssignmentParcel[] assignments);
 }
