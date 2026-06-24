@@ -41,8 +41,6 @@ cc_library_headers {
 cc_library_headers {
     name: "libnetd_resolv_internal_headers",
     export_include_dirs: ["."],
-    header_libs: ["libdns_doh_headers"],
-    export_header_lib_headers: ["libdns_doh_headers"],
 }
 
 cc_library_headers {
@@ -323,7 +321,6 @@ cc_library {
     // Link most things statically to minimize our dependence on system ABIs.
     static_libs: [
         "dnsresolver_aidl_interface-lateststable-ndk",
-        "libdns_doh",
         "libdns_helper",
         "libmodules-utils-build",
         "libprotobuf-cpp-lite",
