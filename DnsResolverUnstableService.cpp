@@ -29,6 +29,7 @@ namespace android {
 namespace net {
 
 using aidl::android::net::resolv::unstable::DnsForwardingParamsParcel;
+using aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel;
 using aidl::android::net::resolv::unstable::QueryParamsParcel;
 using aidl::android::net::resolv::unstable::ResolverParamsParcel;
 using ::ndk::ScopedAStatus;
@@ -124,6 +125,14 @@ ScopedAStatus DnsResolverUnstableService::setDnsForwarding(
     ENFORCE_PERMISSIONS();
     // Stub implementation
     return ::ndk::ScopedAStatus::ok();
+}
+
+::ndk::ScopedAStatus DnsResolverUnstableService::setQueryParamsAssignmentsForNetwork(
+        int32_t netId, const std::vector<QueryParamsAssignmentParcel>& assignments) {
+    ENFORCE_PERMISSIONS();
+
+    int res = gDnsResolv->resolverCtrl.setQueryParamsAssignmentsForNetwork(netId, assignments);
+    return statusFromErrcode(res);
 }
 
 }  // namespace net

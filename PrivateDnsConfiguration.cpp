@@ -146,6 +146,15 @@ int PrivateDnsConfiguration::set(int32_t netId, uint32_t mark,
     return setDoh(netId, mark, encryptedServers, name, caCert, dohParams);
 }
 
+int PrivateDnsConfiguration::setQueryParamsAssignmentsForNetwork(
+        int32_t netId,
+        const std::vector<aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel>&
+                queryParamsAssignments) {
+    std::lock_guard guard(mPrivateDnsLock);
+    mQueryParamsAssignments[netId] = queryParamsAssignments;
+    return 0;
+}
+
 int PrivateDnsConfiguration::setDot(int32_t netId, uint32_t mark,
                                     const std::vector<std::string>& servers,
                                     const std::string& name, const std::string& caCert) {
@@ -291,6 +300,7 @@ void PrivateDnsConfiguration::clear(unsigned netId) {
     mUnorderedDnsTracker.erase(netId);
     mUnorderedDotTracker.erase(netId);
     mUnorderedDohTracker.erase(netId);
+    mQueryParamsAssignments.erase(netId);
     clearDot(netId);
     clearDoh(netId);
 

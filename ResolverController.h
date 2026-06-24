@@ -22,6 +22,7 @@
 #include <vector>
 
 #include <aidl/android/net/ResolverParamsParcel.h>
+#include <aidl/android/net/resolv/unstable/QueryParamsAssignmentParcel.h>
 #include "Dns64Configuration.h"
 #include "DnsProxy.h"
 #include "netd_resolv/resolv.h"
@@ -45,6 +46,11 @@ class ResolverController {
     // Binder specific functions, which convert between the ResolverParamsParcel and the
     // actual data structures.
     int setResolverConfiguration(const aidl::android::net::ResolverParamsParcel& resolverParams);
+
+    int setQueryParamsAssignmentsForNetwork(
+            int32_t netId,
+            const std::vector<aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel>&
+                    queryParamsAssignments);
 
     int getResolverInfo(int32_t netId, std::vector<std::string>* servers,
                         std::vector<std::string>* domains, std::vector<std::string>* tlsServers,
