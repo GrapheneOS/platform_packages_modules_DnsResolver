@@ -14,15 +14,15 @@
  * limitations under the License.
  */
 
-//! Provides a backing task to implement a network
+//! Provides a backing task to implement a DoH server
 
-use crate::doh::boot_time::{timeout, BootTime, Duration};
+use crate::doh::boot_time::{BootTime, Duration, timeout};
 use crate::doh::config::Config;
-use crate::doh::connection::driver::Cause;
 use crate::doh::connection::Connection;
+use crate::doh::connection::driver::Cause;
 use crate::doh::dispatcher::{QueryError, Response};
 use crate::doh::encoding;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use log::{debug, info};
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
@@ -41,25 +41,26 @@ pub struct Driver {
 }
 
 #[derive(Debug)]
-/// Requests the network can handle
+/// Requests the DoH server can handle
 pub enum Command {
-    /// Send a DNS query to the network
+    /// Send a DNS query to the server
     Query(Query),
-    /// Run a probe to check the health of the network. Argument is timeout.
+    /// Run a probe to check the health of the server. Argument is timeout.
     Probe(Duration),
 }
 
 #[derive(Clone, Debug)]
-/// Current Network Status
+/// Current Server Status
 ///
 /// (Unprobed or Failed) can go to (Live or Failed) via Probe.
-/// Currently, there is no way to go from Live to Failed - probing a live network will short-circuit to returning valid, and query failures do not declare the network failed.
+/// Currently, there is no way to go from Live to Failed - probing a live server will short-circuit
+/// to returning valid, and query failures do not declare the server failed.
 pub enum Status {
-    /// Network has not been probed, it may or may not work
+    /// Server has not been probed, it may or may not work
     Unprobed,
-    /// Network is believed to be working
+    /// Server is believed to be working
     Live,
-    /// Network is broken, reason as argument
+    /// Server is broken, reason as argument
     #[allow(dead_code)]
     Failed(Arc<anyhow::Error>),
 }
@@ -124,8 +125,8 @@ impl Driver {
 
     async fn probe(&mut self, probe_timeout: Duration) -> Result<()> {
         if self.status_tx.borrow().is_failed() {
-            debug!("Network is currently failed, reconnecting");
-            // If our network is currently failed, it may be due to issues with the connection.
+            debug!("Server is currently failed, reconnecting");
+            // If our server is currently failed, it may be due to issues with the connection.
             // Re-establish before re-probing
             self.connection = build_connection(
                 &self.info,
@@ -146,7 +147,10 @@ impl Driver {
     }
 
     async fn force_probe(&mut self, probe_timeout: Duration) -> Result<()> {
-        info!("Sending probe to server {} on Network {}", self.info.peer_addr, self.info.net_id);
+        info!(
+            "Sending probe to server {} on (network {}, config {})",
+            self.info.peer_addr, self.info.net_id, self.info.config_id
+        );
         let probe = encoding::probe_query()?;
         let dns_request = encoding::dns_request(&probe, &self.info.url)?;
         let expiry = BootTime::now().checked_add(probe_timeout);
@@ -181,7 +185,7 @@ impl Driver {
     async fn send_query(&mut self, query: Query) -> Result<()> {
         // If the associated receiver has been closed, meaning that the request has already
         // timed out, just drop it. This check helps drain the channel quickly in the case
-        // where the network is stalled.
+        // where the server is stalled.
         if query.response.is_closed() {
             bail!("Abandoning expired DNS request")
         }

@@ -25,4 +25,4 @@ mod ffi;
 // TODO(exv): remove this allow(unused) once I can properly fix these warnings.
 #[allow(unused)]
 mod metrics;
-mod network;
+mod server;

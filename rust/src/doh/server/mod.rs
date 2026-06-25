@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-//! Provides the ability to query DNS for a specific network configuration
+//! Provides the ability to query DNS for a specific DoH server configuration
 
 use crate::doh::boot_time::{BootTime, Duration};
 use crate::doh::config::Config;
@@ -42,6 +42,7 @@ pub type SocketTagger = Arc<dyn Fn(&std::net::UdpSocket) -> BoxFuture<()> + Send
 #[derive(Eq, PartialEq, Debug, Clone)]
 pub struct ServerInfo {
     pub net_id: u32,
+    pub config_id: u32,
     pub url: Url,
     pub peer_addr: SocketAddr,
     pub domain: Option<String>,
@@ -65,25 +66,25 @@ pub struct Query {
     pub expiry: BootTime,
 }
 
-/// Handle to a particular network's DNS resolution
-pub struct Network {
+/// Handle to a particular DoH server's DNS resolution
+pub struct Server {
     info: ServerInfo,
     status_rx: watch::Receiver<Status>,
     command_tx: mpsc::Sender<Command>,
     join_handle: task::JoinHandle<Result<()>>,
 }
 
-impl Network {
+impl Server {
     pub async fn new(
         info: ServerInfo,
         config: Config,
         validation: ValidationReporter,
         tagger: SocketTagger,
-    ) -> Result<Network> {
+    ) -> Result<Server> {
         let (driver, command_tx, status_rx) =
             Driver::new(info.clone(), config, validation, tagger).await?;
         let join_handle = task::spawn(driver.drive());
-        Ok(Network { info, command_tx, status_rx, join_handle })
+        Ok(Server { info, command_tx, status_rx, join_handle })
     }
 
     pub async fn probe(&mut self, timeout: Duration) -> Result<()> {
@@ -117,7 +118,7 @@ impl Network {
     }
 }
 
-impl Drop for Network {
+impl Drop for Server {
     fn drop(&mut self) {
         self.join_handle.abort();
     }

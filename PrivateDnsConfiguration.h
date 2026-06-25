@@ -146,8 +146,8 @@ class PrivateDnsConfiguration {
 
     void dump(netdutils::DumpWriter& dw) const;
 
-    void onDohStatusUpdate(uint32_t netId, bool success, const char* ipAddr, const char* host)
-            EXCLUDES(mPrivateDnsLock);
+    void onDohStatusUpdate(uint32_t netId, uint32_t configId, bool success, const char* ipAddr,
+                           const char* host) EXCLUDES(mPrivateDnsLock);
 
     base::Result<netdutils::IPSockAddr> getDohServer(unsigned netId) const
             EXCLUDES(mPrivateDnsLock);

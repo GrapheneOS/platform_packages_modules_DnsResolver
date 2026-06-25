@@ -600,9 +600,10 @@ void PrivateDnsConfiguration::initDoh() {
 void PrivateDnsConfiguration::initDohLocked() {
     if (mDohDispatcher != nullptr) return;
     mDohDispatcher = doh_dispatcher_new(
-            [](uint32_t net_id, bool success, const char* ip_addr, const char* host) {
+            [](uint32_t net_id, uint32_t config_id, bool success, const char* ip_addr,
+               const char* host) {
                 android::net::PrivateDnsConfiguration::getInstance().onDohStatusUpdate(
-                        net_id, success, ip_addr, host);
+                        net_id, config_id, success, ip_addr, host);
             },
             [](int32_t sock) { resolv_tag_socket(sock, AID_DNS, NET_CONTEXT_INVALID_PID); });
 }
@@ -648,14 +649,14 @@ int PrivateDnsConfiguration::setDoh(int32_t netId, uint32_t mark,
     LOG(DEBUG) << __func__ << ": " << toString(flags);
 
     const PrivateDnsModes privateDnsMode = convertEnumType(status.mode);
-    return doh_net_new(mDohDispatcher, netId, dohId.httpsTemplate.c_str(), dohId.host.c_str(),
-                       dohId.ipAddr.c_str(), mark, caCert.c_str(), &flags, networkType,
-                       privateDnsMode);
+    return doh_server_new(mDohDispatcher, netId, /* configId= */ 0, dohId.httpsTemplate.c_str(),
+                         dohId.host.c_str(), dohId.ipAddr.c_str(), mark, caCert.c_str(), &flags,
+                         networkType, privateDnsMode);
 }
 
 void PrivateDnsConfiguration::clearDoh(unsigned netId) {
     LOG(DEBUG) << "PrivateDnsConfiguration::clearDoh (" << netId << ")";
-    if (mDohDispatcher != nullptr) doh_net_delete(mDohDispatcher, netId);
+    if (mDohDispatcher != nullptr) doh_server_delete(mDohDispatcher, netId, /* configId= */ 0);
     mDohTracker.erase(netId);
     resolv_stats_set_addrs(netId, PROTO_DOH, {}, kDohPort);
 }
@@ -702,13 +703,14 @@ ssize_t PrivateDnsConfiguration::dohQuery(unsigned netId, const Slice query, con
         // It's safe because mDohDispatcher won't be deleted after initializing.
         if (mDohDispatcher == nullptr) return DOH_RESULT_CAN_NOT_SEND;
     }
-    return doh_query(mDohDispatcher, netId, query.base(), query.size(), answer.base(),
-                     answer.size(), timeoutMs);
+    return doh_query(mDohDispatcher, netId, /* configId= */ 0, query.base(), query.size(),
+                     answer.base(), answer.size(), timeoutMs);
 }
 
-void PrivateDnsConfiguration::onDohStatusUpdate(uint32_t netId, bool success, const char* ipAddr,
-                                                const char* host) {
-    LOG(INFO) << __func__ << ": " << netId << ", " << success << ", " << ipAddr << ", " << host;
+void PrivateDnsConfiguration::onDohStatusUpdate(uint32_t netId, uint32_t configId, bool success,
+                                                const char* ipAddr, const char* host) {
+    LOG(INFO) << __func__ << ": " << netId << ", " << configId << ", " << success << ", " << ipAddr
+            << ", " << host;
     std::lock_guard guard(mPrivateDnsLock);
     // Update the server status.
     auto it = mDohTracker.find(netId);

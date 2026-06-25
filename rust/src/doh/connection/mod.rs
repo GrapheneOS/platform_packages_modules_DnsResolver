@@ -18,8 +18,8 @@
 use crate::doh::boot_time::BootTime;
 use crate::doh::connection::driver::Cause;
 use crate::doh::connection::driver::HandshakeInfo;
-use crate::doh::network::ServerInfo;
-use crate::doh::network::SocketTagger;
+use crate::doh::server::ServerInfo;
+use crate::doh::server::SocketTagger;
 use log::{debug, error, warn};
 use quiche::h3;
 use std::future::Future;
@@ -33,7 +33,7 @@ use tokio::task;
 pub mod driver;
 
 pub use driver::Stream;
-use driver::{drive, Request};
+use driver::{Request, drive};
 
 #[derive(Debug, Clone)]
 pub enum Status {

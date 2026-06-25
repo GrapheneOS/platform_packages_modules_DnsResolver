@@ -57,8 +57,8 @@ struct FeatureFlags {
     bool enable_early_data;
 };
 
-using ValidationCallback = void (*)(uint32_t net_id, bool success, const char* ip_addr,
-                                    const char* host);
+using ValidationCallback = void (*)(uint32_t net_id, uint32_t config_id, bool success,
+                                    const char* ip_addr, const char* host);
 
 using TagSocketCallback = void (*)(int32_t sock);
 
@@ -90,25 +90,26 @@ void doh_dispatcher_delete(DohDispatcher* doh);
 /// `doh` must be a non-null pointer previously created by `doh_dispatcher_new()`
 /// and not yet deleted by `doh_dispatcher_delete()`.
 /// `url`, `domain`, `ip_addr`, `cert_path` are null terminated strings.
-int32_t doh_net_new(DohDispatcher* doh, uint32_t net_id, const char* url, const char* domain,
-                    const char* ip_addr, uint32_t sk_mark, const char* cert_path,
-                    const FeatureFlags* flags, uint32_t network_type, uint32_t private_dns_mode);
+int32_t doh_server_new(DohDispatcher* doh, uint32_t net_id, uint32_t config_id, const char* url,
+                       const char* domain, const char* ip_addr, uint32_t sk_mark,
+                       const char* cert_path, const FeatureFlags* flags, uint32_t network_type,
+                       uint32_t private_dns_mode);
 
-/// Sends a DNS query via the network associated to the given |net_id| and waits for the response.
-/// The return code should be either one of the public constant RESULT_* to indicate the error or
-/// the size of the answer.
+/// Sends a DNS query via the network associated to the given |net_id, config_id| and waits for the
+/// response. The return code should be either one of the public constant RESULT_* to indicate the
+/// error or the size of the answer.
+/// # Safety
+/// `doh` must be a non-null pointer previously created by `doh_dispatcher_new()` and not yet
+/// deleted by `doh_dispatcher_delete()`. `dns_query` must point to a buffer at least
+/// `dns_query_len` in size. `response` must point to a buffer at least `response_len` in size.
+ssize_t doh_query(DohDispatcher* doh, uint32_t net_id, uint32_t config_id, uint8_t* dns_query,
+                  size_t dns_query_len, uint8_t* response, size_t response_len,
+                  uint64_t timeout_ms);
+
+/// Clears the DoH servers associated with the given |net_idid, config_id|.
 /// # Safety
 /// `doh` must be a non-null pointer previously created by `doh_dispatcher_new()`
 /// and not yet deleted by `doh_dispatcher_delete()`.
-/// `dns_query` must point to a buffer at least `dns_query_len` in size.
-/// `response` must point to a buffer at least `response_len` in size.
-ssize_t doh_query(DohDispatcher* doh, uint32_t net_id, uint8_t* dns_query, size_t dns_query_len,
-                  uint8_t* response, size_t response_len, uint64_t timeout_ms);
-
-/// Clears the DoH servers associated with the given |netid|.
-/// # Safety
-/// `doh` must be a non-null pointer previously created by `doh_dispatcher_new()`
-/// and not yet deleted by `doh_dispatcher_delete()`.
-void doh_net_delete(DohDispatcher* doh, uint32_t net_id);
+void doh_server_delete(DohDispatcher* doh, uint32_t net_id, uint32_t config_id);
 
 }  // extern "C"
