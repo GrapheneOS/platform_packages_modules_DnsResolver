@@ -17,18 +17,18 @@
 //! Provides a backing task to implement a Dispatcher
 
 use crate::doh::boot_time::{BootTime, Duration};
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use log::{debug, trace, warn};
 use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot};
 
 use super::{Command, QueryError, Response};
-use crate::doh::network::{Network, ServerInfo, SocketTagger, ValidationReporter};
-use crate::doh::{config, network};
+use crate::doh::server::{Server, ServerInfo, SocketTagger, ValidationReporter};
+use crate::doh::{config, server};
 
 pub struct Driver {
     command_rx: mpsc::Receiver<Command>,
-    networks: HashMap<u32, Network>,
+    servers: HashMap<(u32, u32), Server>,
     validation: ValidationReporter,
     tagger: SocketTagger,
     config_cache: config::Cache,
@@ -48,7 +48,7 @@ impl Driver {
     ) -> Self {
         Self {
             command_rx,
-            networks: HashMap::new(),
+            servers: HashMap::new(),
             validation,
             tagger,
             config_cache: config::Cache::new(),
@@ -67,11 +67,13 @@ impl Driver {
                 trace!("dispatch command: {command:?}");
                 match command {
                     Command::Probe { info, timeout } => debug_err(self.probe(info, timeout).await),
-                    Command::Query { net_id, base64_query, expired_time, resp } => {
-                        debug_err(self.query(net_id, base64_query, expired_time, resp).await)
+                    Command::Query { net_id, config_id, base64_query, expired_time, resp } => {
+                        debug_err(
+                            self.query(net_id, config_id, base64_query, expired_time, resp).await,
+                        );
                     }
-                    Command::Clear { net_id } => {
-                        self.networks.remove(&net_id);
+                    Command::Clear { net_id, config_id } => {
+                        self.servers.remove(&(net_id, config_id));
                         self.config_cache.garbage_collect();
                     }
                     Command::Exit => {
@@ -89,16 +91,23 @@ impl Driver {
     async fn query(
         &mut self,
         net_id: u32,
+        config_id: u32,
         query: String,
         expiry: BootTime,
         response: oneshot::Sender<Response>,
     ) -> Result<()> {
-        if let Some(network) = self.networks.get_mut(&net_id) {
-            network.query(network::Query { query, response, expiry }).await?;
+        if let Some(server) = self.servers.get_mut(&(net_id, config_id)) {
+            server.query(server::Query { query, response, expiry }).await?;
         } else {
-            warn!("Tried to send a query to non-existent network net_id={net_id}");
+            warn!(
+                "Tried to send a query to non-existent server net_id={net_id}, \
+                 config_id={config_id}"
+            );
             response.send(Response::Error { error: QueryError::Unexpected }).unwrap_or_else(|_| {
-                warn!("Unable to send reply for non-existent network net_id={net_id}");
+                warn!(
+                    "Unable to send reply for non-existent server net_id={net_id}, \
+                     config_id={config_id}"
+                );
             })
         }
         Ok(())
@@ -106,16 +115,23 @@ impl Driver {
 
     async fn probe(&mut self, info: ServerInfo, timeout: Duration) -> Result<()> {
         use std::collections::hash_map::Entry;
-        if !self.networks.get(&info.net_id).is_none_or(|net| net.get_info() == &info) {
-            // If we have a network registered to the provided net_id, but the server info doesn't
+        if !self
+            .servers
+            .get(&(info.net_id, info.config_id))
+            .is_none_or(|net| net.get_info() == &info)
+        {
+            // If we have a server registered to the provided net_id, but the server info doesn't
             // match, our API has been used incorrectly. Attempt to recover by deleting the old
-            // network and recreating it according to the probe request.
-            warn!("Probing net_id={} with mismatched server info {:?}", info.net_id, info);
-            self.networks.remove(&info.net_id);
+            // server and recreating it according to the probe request.
+            warn!(
+                "Probing net_id={} config_id={} with mismatched server info {:?}",
+                info.net_id, info.config_id, info
+            );
+            self.servers.remove(&(info.net_id, info.config_id));
         }
-        // Can't use or_insert_with because creating a network may fail
-        let net = match self.networks.entry(info.net_id) {
-            Entry::Occupied(network) => network.into_mut(),
+        // Can't use or_insert_with because creating a server may fail
+        let net = match self.servers.entry((info.net_id, info.config_id)) {
+            Entry::Occupied(server) => server.into_mut(),
             Entry::Vacant(vacant) => {
                 let key = config::Key {
                     cert_path: info.cert_path.clone(),
@@ -124,8 +140,7 @@ impl Driver {
                 };
                 let config = self.config_cache.get(&key)?;
                 vacant.insert(
-                    Network::new(info, config, self.validation.clone(), self.tagger.clone())
-                        .await?,
+                    Server::new(info, config, self.validation.clone(), self.tagger.clone()).await?,
                 )
             }
         };

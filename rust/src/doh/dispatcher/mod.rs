@@ -21,7 +21,7 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task;
 
-pub use crate::doh::network::{ServerInfo, SocketTagger, ValidationReporter};
+pub use crate::doh::server::{ServerInfo, SocketTagger, ValidationReporter};
 
 const MAX_BUFFERED_CMD_COUNT: usize = 400;
 
@@ -31,15 +31,15 @@ use driver::Driver;
 #[derive(Eq, PartialEq, Debug)]
 /// Error response to a query
 pub enum QueryError {
-    /// Network failed probing
+    /// Server failed probing
     BrokenServer,
     /// HTTP/3 connection died
     ConnectionError,
-    /// Network not probed yet
+    /// Server not probed yet
     ServerNotReady,
     /// Server reset HTTP/3 stream
     Reset(u64),
-    /// Tried to query non-existent network
+    /// Tried to query non-existent server
     Unexpected,
 }
 
@@ -57,12 +57,14 @@ pub enum Command {
     },
     Query {
         net_id: u32,
+        config_id: u32,
         base64_query: String,
         expired_time: BootTime,
         resp: oneshot::Sender<Response>,
     },
     Clear {
         net_id: u32,
+        config_id: u32,
     },
     Exit,
 }
