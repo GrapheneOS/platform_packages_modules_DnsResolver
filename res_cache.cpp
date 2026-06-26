@@ -1668,8 +1668,8 @@ int resolv_set_nameservers(const ResolverParamsParcel& params) {
     memset(&netconfig->params, 0, sizeof(netconfig->params));
     netconfig->params.sample_validity = params.sampleValiditySeconds;
     netconfig->params.success_threshold = params.successThreshold;
-    netconfig->params.min_samples = params.minSamples;
-    netconfig->params.max_samples = params.maxSamples;
+    netconfig->params.min_samples = std::max(0, std::min(params.minSamples, MAXNSSAMPLES));
+    netconfig->params.max_samples = std::max(0, std::min(params.maxSamples, MAXNSSAMPLES));
     netconfig->params.base_timeout_msec = params.baseTimeoutMsec;
     netconfig->params.retry_count = params.retryCount;
 

@@ -412,6 +412,20 @@ INSTANTIATE_TEST_SUITE_P(PrivateDns, TransportParameterizedTest,
                              return name;
                          });
 
+bool waitForDohQueries(const test::DohFrontend& doh, int expected_count) {
+    constexpr int intervalMs = 20;
+    constexpr int timeoutMs = 5000;
+    int limit = timeoutMs / intervalMs;
+    for (int count = 0; count <= limit; ++count) {
+        if (doh.queries() >= expected_count) {
+            sleep_for(milliseconds(200));
+            return true;
+        }
+        sleep_for(milliseconds(intervalMs));
+    }
+    return false;
+}
+
 TEST_P(TransportParameterizedTest, GetAddrInfo) {
     // TODO: Remove the flags and fix the test.
     ScopedSystemProperties sp1(kDotAsyncHandshakeFlag, "0");
@@ -430,7 +444,7 @@ TEST_P(TransportParameterizedTest, GetAddrInfo) {
     // Have the test independent of the number of sent queries in private DNS validation, because
     // the DnsResolver can send either 1 or 2 queries in DoT validation.
     if (testParamHasDoh()) {
-        EXPECT_TRUE(doh.waitForQueries(1));
+        EXPECT_TRUE(waitForDohQueries(doh, 1));
         doh.clearQueries();
     }
     if (testParamHasDot()) {
