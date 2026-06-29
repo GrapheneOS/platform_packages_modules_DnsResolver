@@ -262,4 +262,4 @@ struct addrinfo_sort_elem {
     int original_order;
 };
 
-void rfc6724_sort_array(addrinfo_sort_elem* elems, int nelem);
+void rfc6724_sort_array(std::vector<addrinfo_sort_elem>& elems);
