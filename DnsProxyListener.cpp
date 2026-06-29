@@ -339,12 +339,10 @@ void maybeLogQuery(int eventType, const android_net_context& netContext,
 
 void reportDnsEvent(int eventType, const android_net_context& netContext, int latencyUs,
                     int returnCode, NetworkDnsEventReported& event, const std::string& query_name,
-                    bool skipStats, const std::vector<std::string>& ip_addrs = {},
-                    int total_ip_addr_count = 0) {
+                    const std::vector<std::string>& ip_addrs = {}, int total_ip_addr_count = 0) {
     int32_t rate =
-            skipStats ? 0
-            : (query_name.ends_with(".local") && is_mdns_supported_network(netContext.dns_netid) &&
-               android::net::Experiments::getInstance()->getFlag("mdns_resolution", 1))
+            (query_name.ends_with(".local") && is_mdns_supported_network(netContext.dns_netid) &&
+             android::net::Experiments::getInstance()->getFlag("mdns_resolution", 1))
                     ? getDnsEventSubsamplingRate(netContext.dns_netid, returnCode, true)
                     : getDnsEventSubsamplingRate(netContext.dns_netid, returnCode, false);
 
@@ -938,8 +936,10 @@ void DnsProxyListener::GetAddrInfoHandler::run() {
 
     std::vector<std::string> ip_addrs;
     const int total_ip_addr_count = extractGetAddrInfoAnswers(result, &ip_addrs);
-    reportDnsEvent(INetdEventListener::EVENT_GETADDRINFO, mNetContext, latencyUs, rv, event, mHost,
-                   isUidBlocked, ip_addrs, total_ip_addr_count);
+    if (!isUidBlocked) {
+        reportDnsEvent(INetdEventListener::EVENT_GETADDRINFO, mNetContext, latencyUs, rv, event,
+                       mHost, ip_addrs, total_ip_addr_count);
+    }
     freeaddrinfo(result);
 }
 
@@ -1136,9 +1136,9 @@ void DnsProxyListener::ResNSendHandler::run() {
             PLOG(WARNING) << "ResNSendHandler::run: resnsend: failed to send errno to uid " << uid
                           << " pid " << mClient->getPid();
         }
-        if (rr_type == ns_t_a || rr_type == ns_t_aaaa) {
+        if (!isUidBlocked && (rr_type == ns_t_a || rr_type == ns_t_aaaa)) {
             reportDnsEvent(INetdEventListener::EVENT_RES_NSEND, mNetContext, latencyUs,
-                           resNSendToAiError(ansLen, rcode), event, rr_name, isUidBlocked);
+                           resNSendToAiError(ansLen, rcode), event, rr_name);
         }
         return;
     }
@@ -1168,8 +1168,8 @@ void DnsProxyListener::ResNSendHandler::run() {
         const int total_ip_addr_count =
                 extractResNsendAnswers(std::span(ansBuf.data(), ansLen), rr_type, &ip_addrs);
         reportDnsEvent(INetdEventListener::EVENT_RES_NSEND, mNetContext, latencyUs,
-                       resNSendToAiError(ansLen, rcode), event, rr_name, /*skipStats=*/false,
-                       ip_addrs, total_ip_addr_count);
+                       resNSendToAiError(ansLen, rcode), event, rr_name, ip_addrs,
+                       total_ip_addr_count);
     }
 }
 
@@ -1374,8 +1374,10 @@ void DnsProxyListener::GetHostByNameHandler::run() {
 
     std::vector<std::string> ip_addrs;
     const int total_ip_addr_count = extractGetHostByNameAnswers(hp, &ip_addrs);
-    reportDnsEvent(INetdEventListener::EVENT_GETHOSTBYNAME, mNetContext, latencyUs, rv, event,
-                   mName, isUidBlocked, ip_addrs, total_ip_addr_count);
+    if (!isUidBlocked) {
+        reportDnsEvent(INetdEventListener::EVENT_GETHOSTBYNAME, mNetContext, latencyUs, rv, event,
+                       mName, ip_addrs, total_ip_addr_count);
+    }
 }
 
 std::string DnsProxyListener::GetHostByNameHandler::threadName() {
@@ -1542,8 +1544,10 @@ void DnsProxyListener::GetHostByAddrHandler::run() {
                       << " pid " << mClient->getPid();
     }
 
-    reportDnsEvent(INetdEventListener::EVENT_GETHOSTBYADDR, mNetContext, latencyUs, rv, event,
-                   (hp && hp->h_name) ? hp->h_name : "null", isUidBlocked, {}, 0);
+    if (!isUidBlocked) {
+        reportDnsEvent(INetdEventListener::EVENT_GETHOSTBYADDR, mNetContext, latencyUs, rv, event,
+                       (hp && hp->h_name) ? hp->h_name : "null", {}, 0);
+    }
 }
 
 std::string DnsProxyListener::GetHostByAddrHandler::threadName() {

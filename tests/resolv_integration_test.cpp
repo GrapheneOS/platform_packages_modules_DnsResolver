@@ -4680,8 +4680,6 @@ TEST_F(ResolverTest, BlockDnsQueryWithUidRule) {
     // If API level >= 30 (R+), these queries should be blocked.
     EXPECT_EQ(res2, -ECONNREFUSED);
     EXPECT_EQ(res1, -ECONNREFUSED);
-    ExpectDnsEvent(INetdEventListener::EVENT_RES_NSEND, EAI_SYSTEM, "howdy.example.com", {});
-    ExpectDnsEvent(INetdEventListener::EVENT_RES_NSEND, EAI_SYSTEM, "howdy.example.com", {});
 }
 
 TEST_F(ResolverTest, GetAddrinfo_BlockDnsQueryWithUidRule) {
@@ -4720,7 +4718,6 @@ TEST_F(ResolverTest, GetAddrinfo_BlockDnsQueryWithUidRule) {
         // getaddrinfo() in bionic would convert all errors to EAI_NODATA
         // except EAI_SYSTEM.
         EXPECT_EQ(EAI_NODATA, getaddrinfo(td.hname, nullptr, &hints, &result));
-        ExpectDnsEvent(INetdEventListener::EVENT_GETADDRINFO, td.expectedErrorCode, td.hname, {});
     }
 }
 
