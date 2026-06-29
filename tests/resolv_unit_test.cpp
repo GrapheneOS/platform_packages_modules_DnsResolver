@@ -19,7 +19,6 @@
 #include <aidl/android/net/IDnsResolver.h>
 #include <android-base/format.h>
 #include <android-base/logging.h>
-#include <android-base/scopeguard.h>
 #include <arpa/inet.h>
 #include <gmock/gmock-matchers.h>
 #include <gtest/gtest.h>
@@ -46,6 +45,9 @@ namespace net {
 using aidl::android::net::IDnsResolver;
 using android::net::NetworkDnsEventReported;
 using android::netdutils::ScopedAddrinfo;
+
+using testing::ElementsAre;
+using testing::UnorderedElementsAreArray;
 
 // The buffer size of resolv_gethostbyname().
 constexpr unsigned int MAXPACKET = 8 * 1024;
@@ -989,17 +991,17 @@ TEST_F(ResolvGetAddrInfoTest, MdnsAlphabeticalHostname) {
             EXPECT_EQ(0, rv);
             EXPECT_EQ(2U, GetNumQueries(mdnsv6, host_name));
             const std::vector<std::string> result_strs = ToStrings(result);
-            EXPECT_THAT(result_strs, testing::UnorderedElementsAreArray(config.expected_addr));
+            EXPECT_THAT(result_strs, UnorderedElementsAreArray(config.expected_addr));
         } else if (config.ai_family == AF_INET) {
             EXPECT_EQ(0, rv);
             EXPECT_EQ(1U, GetNumQueries(mdnsv6, host_name));
             const std::vector<std::string> result_strs = ToStrings(result);
-            EXPECT_THAT(result_strs, testing::UnorderedElementsAreArray(config.expected_addr));
+            EXPECT_THAT(result_strs, UnorderedElementsAreArray(config.expected_addr));
         } else if (config.ai_family == AF_INET6) {
             EXPECT_EQ(0, rv);
             EXPECT_EQ(1U, GetNumQueries(mdnsv6, host_name));
             const std::vector<std::string> result_strs = ToStrings(result);
-            EXPECT_THAT(result_strs, testing::UnorderedElementsAreArray(config.expected_addr));
+            EXPECT_THAT(result_strs, UnorderedElementsAreArray(config.expected_addr));
         }
         resolv_flush_cache_for_net(TEST_NETID);
     }
@@ -1208,16 +1210,14 @@ TEST_F(ResolvGetAddrInfoTest, MultiAnswerSections) {
         const std::vector<std::string> result_strs = ToStrings(result);
         if (family == AF_INET) {
             EXPECT_EQ(1U, GetNumQueries(dns, kHelloExampleCom));
-            EXPECT_THAT(result_strs, testing::UnorderedElementsAreArray({"1.2.3.1", "1.2.3.2"}));
+            EXPECT_THAT(result_strs, UnorderedElementsAreArray({"1.2.3.1", "1.2.3.2"}));
         } else if (family == AF_INET6) {
             EXPECT_EQ(1U, GetNumQueries(dns, kHelloExampleCom));
-            EXPECT_THAT(result_strs,
-                        testing::UnorderedElementsAreArray({"2001:db8::41", "2001:db8::42"}));
+            EXPECT_THAT(result_strs, UnorderedElementsAreArray({"2001:db8::41", "2001:db8::42"}));
         } else if (family == AF_UNSPEC) {
             EXPECT_EQ(0U, GetNumQueries(dns, kHelloExampleCom));  // no query because of the cache
-            EXPECT_THAT(result_strs,
-                        testing::UnorderedElementsAreArray(
-                                {"1.2.3.1", "1.2.3.2", "2001:db8::41", "2001:db8::42"}));
+            EXPECT_THAT(result_strs, UnorderedElementsAreArray({"1.2.3.1", "1.2.3.2",
+                                                                "2001:db8::41", "2001:db8::42"}));
         }
         dns.clearQueries();
     }
@@ -1453,8 +1453,6 @@ addrinfo_sort_elem make_addrinfo_sort_elem(const char* daddr, int scope_dst, int
     if (saddr != nullptr) {
         elem.src_addr = make_sockaddr_union(saddr);
         elem.has_src_addr = 1;
-    } else {
-        elem.ai = 0;
     }
     sockaddr_union dst = make_sockaddr_union(daddr);
     elem.ai = (addrinfo*)calloc(1, sizeof(*elem.ai));
@@ -1471,6 +1469,16 @@ void cleanup_addrinfo_sort_elem(addrinfo_sort_elem& elem) {
     free(elem.ai);
 }
 
+struct AddrinfoSortElemHolder {
+    AddrinfoSortElemHolder(std::vector<addrinfo_sort_elem> array) : array(std::move(array)) {}
+    ~AddrinfoSortElemHolder() {
+        for (auto& elem : array) cleanup_addrinfo_sort_elem(elem);
+    }
+    AddrinfoSortElemHolder(const AddrinfoSortElemHolder&) = delete;
+    AddrinfoSortElemHolder& operator=(const AddrinfoSortElemHolder&) = delete;
+    std::vector<addrinfo_sort_elem> array;
+};
+
 std::string addrstr(const addrinfo_sort_elem& elem) {
     char addr[INET6_ADDRSTRLEN];
     getnameinfo(elem.ai->ai_addr, elem.ai->ai_addrlen, addr, sizeof(addr), nullptr, 0,
@@ -1478,25 +1486,150 @@ std::string addrstr(const addrinfo_sort_elem& elem) {
     return std::string(addr);
 }
 
+std::vector<std::string> addrstr(const std::vector<addrinfo_sort_elem>& array) {
+    std::vector<std::string> result;
+    result.reserve(array.size());
+    for (auto& elem : array) {
+        result.push_back(addrstr(elem));
+    }
+    return result;
+}
+
 TEST_F(ResolvGetAddrInfoTest, Sorting) {
+    constexpr int SITELOCAL = IPV6_ADDR_SCOPE_SITELOCAL;
     constexpr int GLOBAL = IPV6_ADDR_SCOPE_GLOBAL;
     constexpr int V4 = 4;
     constexpr int V6 = 1;
 
-    std::vector<addrinfo_sort_elem> v4v6 = {
-        make_addrinfo_sort_elem("8.8.8.8", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 35),
-        make_addrinfo_sort_elem("2001:4860:4860::8888", GLOBAL, V6, "2001:db8::1", GLOBAL, V6, 40),
-    };
-    base::ScopeGuard v4v6_cleanup([&v4v6] () {
-        for (auto& elem : v4v6) cleanup_addrinfo_sort_elem(elem);
-    });
-    rfc6724_sort_array(v4v6.data(), v4v6.size());
-    EXPECT_EQ("2001:4860:4860::8888", addrstr(v4v6[0]));
+    {
+        // No changes to sorting order.
+        AddrinfoSortElemHolder holder = std::vector<addrinfo_sort_elem>{
+                make_addrinfo_sort_elem("1.1.1.1", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("8.8.8.8", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("9.9.9.9", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::1111", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::8888", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::9999", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+        };
+        rfc6724_sort_array(holder.array);
+        EXPECT_THAT(addrstr(holder.array),
+                    ElementsAre("1.1.1.1", "8.8.8.8", "9.9.9.9", "2001:4860:4860::1111",
+                                "2001:4860:4860::8888", "2001:4860:4860::9999"));
+    }
 
-    v4v6[0].precedence = 35;
-    v4v6[1].precedence = 40;
-    rfc6724_sort_array(v4v6.data(), v4v6.size());
-    EXPECT_EQ("8.8.8.8", addrstr(v4v6[0]));
+    {
+        // Rule 1: Avoid unusable destinations.
+        AddrinfoSortElemHolder holder = std::vector<addrinfo_sort_elem>{
+                make_addrinfo_sort_elem("1.1.1.1", GLOBAL, V4, nullptr, GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("8.8.8.8", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("9.9.9.9", GLOBAL, V4, nullptr, GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::1111", GLOBAL, V6, nullptr, GLOBAL, V6,
+                                        35),
+                make_addrinfo_sort_elem("2001:4860:4860::8888", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::9999", GLOBAL, V6, nullptr, GLOBAL, V6,
+                                        35),
+        };
+        rfc6724_sort_array(holder.array);
+        EXPECT_THAT(addrstr(holder.array),
+                    ElementsAre("8.8.8.8", "2001:4860:4860::8888", "1.1.1.1", "9.9.9.9",
+                                "2001:4860:4860::1111", "2001:4860:4860::9999"));
+    }
+
+    {
+        // Rule 2: Prefer matching scope.
+        AddrinfoSortElemHolder holder = std::vector<addrinfo_sort_elem>{
+                make_addrinfo_sort_elem("1.1.1.1", GLOBAL, V4, "192.168.0.1", SITELOCAL, V4, 35),
+                make_addrinfo_sort_elem("8.8.8.8", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("9.9.9.9", GLOBAL, V4, "192.168.0.1", SITELOCAL, V4, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::1111", GLOBAL, V6, "2001:db8::1",
+                                        SITELOCAL, V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::8888", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::9999", GLOBAL, V6, "2001:db8::1",
+                                        SITELOCAL, V6, 35),
+        };
+        rfc6724_sort_array(holder.array);
+        EXPECT_THAT(addrstr(holder.array),
+                    ElementsAre("8.8.8.8", "2001:4860:4860::8888", "1.1.1.1", "9.9.9.9",
+                                "2001:4860:4860::1111", "2001:4860:4860::9999"));
+    }
+
+    {
+        // Rule 5: Prefer matching label.
+        AddrinfoSortElemHolder holder = std::vector<addrinfo_sort_elem>{
+                make_addrinfo_sort_elem("1.1.1.1", GLOBAL, V4, "2001:db8::1", GLOBAL, V6, 35),
+                make_addrinfo_sort_elem("8.8.8.8", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("9.9.9.9", GLOBAL, V4, "2001:db8::1", GLOBAL, V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::1111", GLOBAL, V6, "192.168.0.1", GLOBAL,
+                                        V4, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::8888", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::9999", GLOBAL, V6, "192.168.0.1", GLOBAL,
+                                        V4, 35),
+        };
+        rfc6724_sort_array(holder.array);
+        EXPECT_THAT(addrstr(holder.array),
+                    ElementsAre("8.8.8.8", "2001:4860:4860::8888", "1.1.1.1", "9.9.9.9",
+                                "2001:4860:4860::1111", "2001:4860:4860::9999"));
+    }
+
+    {
+        // Rule 6: Prefer higher precedence.
+        AddrinfoSortElemHolder holder = std::vector<addrinfo_sort_elem>{
+                make_addrinfo_sort_elem("1.1.1.1", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("8.8.8.8", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 40),
+                make_addrinfo_sort_elem("9.9.9.9", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::1111", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::8888", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 40),
+                make_addrinfo_sort_elem("2001:4860:4860::9999", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+        };
+        rfc6724_sort_array(holder.array);
+        EXPECT_THAT(addrstr(holder.array),
+                    ElementsAre("8.8.8.8", "2001:4860:4860::8888", "1.1.1.1", "9.9.9.9",
+                                "2001:4860:4860::1111", "2001:4860:4860::9999"));
+    }
+
+    {
+        // Rule 8: Prefer smaller scope.
+        AddrinfoSortElemHolder holder = std::vector<addrinfo_sort_elem>{
+                make_addrinfo_sort_elem("1.1.1.1", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("8.8.8.8", SITELOCAL, V4, "192.168.0.1", SITELOCAL, V4, 35),
+                make_addrinfo_sort_elem("9.9.9.9", GLOBAL, V4, "192.168.0.1", GLOBAL, V4, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::1111", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::8888", SITELOCAL, V6, "2001:db8::1",
+                                        SITELOCAL, V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::9999", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+        };
+        rfc6724_sort_array(holder.array);
+        EXPECT_THAT(addrstr(holder.array),
+                    ElementsAre("8.8.8.8", "2001:4860:4860::8888", "1.1.1.1", "9.9.9.9",
+                                "2001:4860:4860::1111", "2001:4860:4860::9999"));
+    }
+
+    {
+        // Rule 9: Use longest matching prefix. [IPv6 only.]
+        AddrinfoSortElemHolder holder = std::vector<addrinfo_sort_elem>{
+                make_addrinfo_sort_elem("2001:4860:4860::1111", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::8888", GLOBAL, V6, "2001:4860::1", GLOBAL,
+                                        V6, 35),
+                make_addrinfo_sort_elem("2001:4860:4860::9999", GLOBAL, V6, "2001:db8::1", GLOBAL,
+                                        V6, 35),
+        };
+        rfc6724_sort_array(holder.array);
+        EXPECT_THAT(addrstr(holder.array),
+                    ElementsAre("2001:4860:4860::8888", "2001:4860:4860::1111",
+                                "2001:4860:4860::9999"));
+    }
 }
 
 TEST_F(GetHostByNameForNetContextTest, AlphabeticalHostname) {
@@ -1895,7 +2028,7 @@ TEST_F(GetHostByNameForNetContextTest, MdnsAlphabeticalHostname) {
         EXPECT_EQ(0, rv);
         EXPECT_EQ(1U, GetNumQueries(mdnsv6, host_name));
         std::vector<std::string> result_strs = ToStrings(result);
-        EXPECT_THAT(result_strs, testing::UnorderedElementsAreArray(config.expected_addr));
+        EXPECT_THAT(result_strs, UnorderedElementsAreArray(config.expected_addr));
 
         // Ensure the query result is still cached.
         // TODO(b/394031336): caching is currently disabled while we work on a cache that supports
@@ -1906,7 +2039,7 @@ TEST_F(GetHostByNameForNetContextTest, MdnsAlphabeticalHostname) {
         EXPECT_EQ(0, rv);
         EXPECT_EQ(1U, GetNumQueries(mdnsv6, host_name));
         result_strs = ToStrings(result);
-        EXPECT_THAT(result_strs, testing::UnorderedElementsAreArray(config.expected_addr));
+        EXPECT_THAT(result_strs, UnorderedElementsAreArray(config.expected_addr));
     }
 }
 
@@ -1988,7 +2121,7 @@ TEST_F(ResolvCommonFunctionTest, GetCustTableByName) {
     EXPECT_EQ(0, resolv_set_nameservers(TEST_NETID, servers, domains, params, resolverOptions,
                                         transportTypes));
     EXPECT_THAT(getCustomizedTableByName(TEST_NETID, hostnameV4V6),
-                testing::UnorderedElementsAreArray({custAddrV4, custAddrV6}));
+                UnorderedElementsAreArray({custAddrV4, custAddrV6}));
 
     // Query address by mismatch hostname.
     ASSERT_TRUE(getCustomizedTableByName(TEST_NETID, "not.in.cust.table").empty());
@@ -1999,7 +2132,7 @@ TEST_F(ResolvCommonFunctionTest, GetCustTableByName) {
     EXPECT_EQ(0, resolv_set_nameservers(TEST_NETID + 1, servers, domains, params, resolverOptions,
                                         transportTypes));
     EXPECT_THAT(getCustomizedTableByName(TEST_NETID + 1, hostnameV4V6),
-                testing::UnorderedElementsAreArray({custAddrV4, custAddrV6}));
+                UnorderedElementsAreArray({custAddrV4, custAddrV6}));
 }
 
 TEST_F(ResolvCommonFunctionTest, GetNetworkTypesForNet) {

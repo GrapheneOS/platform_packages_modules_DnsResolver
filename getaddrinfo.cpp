@@ -51,8 +51,10 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <algorithm>
 #include <chrono>
 #include <future>
+#include <vector>
 
 #include <android-base/logging.h>
 #include <android-base/parseint.h>
@@ -1134,26 +1136,22 @@ static int _common_prefix_len(const struct in6_addr* a1, const struct in6_addr* 
 /*
  * Compare two source/destination address pairs.
  * RFC 6724, section 6.
+ *
+ * Returns true if a1 has higher sorting priority than a2 (a1 should precede a2).
+ * Returns false if a2 has higher priority or if they are equivalent.
  */
-
-static int _rfc6724_compare(const void* ptr1, const void* ptr2) {
-    const struct addrinfo_sort_elem* a1 = (const struct addrinfo_sort_elem*) ptr1;
-    const struct addrinfo_sort_elem* a2 = (const struct addrinfo_sort_elem*) ptr2;
-    int scope_match1, scope_match2;
-    int label_match1, label_match2;
+static bool _rfc6724_compare(const addrinfo_sort_elem& a1, const addrinfo_sort_elem& a2) {
+    bool scope_match1, scope_match2;
+    bool label_match1, label_match2;
     int prefixlen1, prefixlen2;
 
     /* Rule 1: Avoid unusable destinations. */
-    if (a1->has_src_addr != a2->has_src_addr) {
-        return a2->has_src_addr - a1->has_src_addr;
-    }
+    if (a1.has_src_addr != a2.has_src_addr) return a1.has_src_addr;
 
     /* Rule 2: Prefer matching scope. */
-    scope_match1 = (a1->scope_src == a1->scope_dst);
-    scope_match2 = (a2->scope_src == a2->scope_dst);
-    if (scope_match1 != scope_match2) {
-        return scope_match2 - scope_match1;
-    }
+    scope_match1 = (a1.scope_src == a1.scope_dst);
+    scope_match2 = (a2.scope_src == a2.scope_dst);
+    if (scope_match1 != scope_match2) return scope_match1;
 
     /*
      * Rule 3: Avoid deprecated addresses.
@@ -1166,16 +1164,12 @@ static int _rfc6724_compare(const void* ptr1, const void* ptr2) {
      */
 
     /* Rule 5: Prefer matching label. */
-    label_match1 = (a1->label_src == a1->label_dst);
-    label_match2 = (a2->label_src == a2->label_dst);
-    if (label_match1 != label_match2) {
-        return label_match2 - label_match1;
-    }
+    label_match1 = (a1.label_src == a1.label_dst);
+    label_match2 = (a2.label_src == a2.label_dst);
+    if (label_match1 != label_match2) return label_match1;
 
     /* Rule 6: Prefer higher precedence. */
-    if (a1->precedence != a2->precedence) {
-        return a2->precedence - a1->precedence;
-    }
+    if (a1.precedence != a2.precedence) return a1.precedence > a2.precedence;
 
     /*
      * Rule 7: Prefer native transport.
@@ -1183,9 +1177,7 @@ static int _rfc6724_compare(const void* ptr1, const void* ptr2) {
      */
 
     /* Rule 8: Prefer smaller scope. */
-    if (a1->scope_dst != a2->scope_dst) {
-        return a1->scope_dst - a2->scope_dst;
-    }
+    if (a1.scope_dst != a2.scope_dst) return a1.scope_dst < a2.scope_dst;
 
     /*
      * Rule 9: Use longest matching prefix.
@@ -1193,24 +1185,19 @@ static int _rfc6724_compare(const void* ptr1, const void* ptr2) {
      * to work very well directly applied to IPv4. (glibc uses information from
      * the routing table for a custom IPv4 implementation here.)
      */
-    if (a1->has_src_addr && a1->ai->ai_addr->sa_family == AF_INET6 && a2->has_src_addr &&
-        a2->ai->ai_addr->sa_family == AF_INET6) {
-        const struct sockaddr_in6* a1_src = &a1->src_addr.sin6;
-        const struct sockaddr_in6* a1_dst = (const struct sockaddr_in6*) a1->ai->ai_addr;
-        const struct sockaddr_in6* a2_src = &a2->src_addr.sin6;
-        const struct sockaddr_in6* a2_dst = (const struct sockaddr_in6*) a2->ai->ai_addr;
+    if (a1.has_src_addr && a1.ai->ai_addr->sa_family == AF_INET6 && a2.has_src_addr &&
+        a2.ai->ai_addr->sa_family == AF_INET6) {
+        const struct sockaddr_in6* a1_src = &a1.src_addr.sin6;
+        const struct sockaddr_in6* a1_dst = (const struct sockaddr_in6*)a1.ai->ai_addr;
+        const struct sockaddr_in6* a2_src = &a2.src_addr.sin6;
+        const struct sockaddr_in6* a2_dst = (const struct sockaddr_in6*)a2.ai->ai_addr;
         prefixlen1 = _common_prefix_len(&a1_src->sin6_addr, &a1_dst->sin6_addr);
         prefixlen2 = _common_prefix_len(&a2_src->sin6_addr, &a2_dst->sin6_addr);
-        if (prefixlen1 != prefixlen2) {
-            return prefixlen2 - prefixlen1;
-        }
+        if (prefixlen1 != prefixlen2) return prefixlen1 > prefixlen2;
     }
 
-    /*
-     * Rule 10: Leave the order unchanged.
-     * We need this since qsort() is not necessarily stable.
-     */
-    return a1->original_order - a2->original_order;
+    /* Rule 10: Leave the order unchanged. */
+    return a1.original_order < a2.original_order;
 }
 
 /*
@@ -1285,8 +1272,11 @@ static int _find_src_addr(const struct sockaddr* addr, struct sockaddr* src_addr
     return 1;
 }
 
-void rfc6724_sort_array(addrinfo_sort_elem* elems, int nelem) {
-    qsort((void*)elems, nelem, sizeof(struct addrinfo_sort_elem), _rfc6724_compare);
+void rfc6724_sort_array(std::vector<addrinfo_sort_elem>& elems) {
+    for (size_t i = 0; i < elems.size(); ++i) {
+        elems[i].original_order = i;
+    }
+    std::stable_sort(elems.begin(), elems.end(), _rfc6724_compare);
 }
 
 /*
@@ -1299,7 +1289,6 @@ void resolv_rfc6724_sort(struct addrinfo* list_sentinel, unsigned mark, uid_t ui
 
     struct addrinfo* cur;
     int nelem = 0, i;
-    struct addrinfo_sort_elem* elems;
 
     cur = list_sentinel->ai_next;
     while (cur) {
@@ -1307,27 +1296,22 @@ void resolv_rfc6724_sort(struct addrinfo* list_sentinel, unsigned mark, uid_t ui
         cur = cur->ai_next;
     }
 
-    elems = (struct addrinfo_sort_elem*) calloc(nelem, sizeof(struct addrinfo_sort_elem));
-    if (elems == NULL) {
-        goto error;
-    }
+    if (nelem <= 1) return;
 
     /*
      * Convert the linked list to an array that also contains the candidate
      * source address for each destination address.
      */
+    std::vector<addrinfo_sort_elem> elems(nelem);
     for (i = 0, cur = list_sentinel->ai_next; i < nelem; ++i, cur = cur->ai_next) {
-        int has_src_addr;
         assert(cur != NULL);
         elems[i].ai = cur;
-        elems[i].original_order = i;
 
-        has_src_addr = _find_src_addr(cur->ai_addr, &elems[i].src_addr.sa, mark, uid,
-                                      /*allow_v6_linklocal=*/true);
-        if (has_src_addr == -1) {
-            goto error;
+        elems[i].has_src_addr = _find_src_addr(cur->ai_addr, &elems[i].src_addr.sa, mark, uid,
+                                               /*allow_v6_linklocal=*/true);
+        if (elems[i].has_src_addr == -1) {
+            return;
         }
-        elems[i].has_src_addr = has_src_addr;
 
         // NOTE: data is pre-populated in all cases, even if it isn't universally necessary.
         const sockaddr* src = &elems[i].src_addr.sa;
@@ -1340,16 +1324,13 @@ void resolv_rfc6724_sort(struct addrinfo* list_sentinel, unsigned mark, uid_t ui
     }
 
     /* Sort the addresses, and rearrange the linked list so it matches the sorted order. */
-    rfc6724_sort_array(elems, nelem);
+    rfc6724_sort_array(elems);
 
     list_sentinel->ai_next = elems[0].ai;
     for (i = 0; i < nelem - 1; ++i) {
         elems[i].ai->ai_next = elems[i + 1].ai;
     }
     elems[nelem - 1].ai->ai_next = NULL;
-
-error:
-    free(elems);
 }
 
 static int dns_getaddrinfo(const char* name, const addrinfo* pai,

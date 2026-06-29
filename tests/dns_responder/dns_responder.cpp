@@ -1162,7 +1162,7 @@ void DNSResponder::setDeferredResp(bool deferred_resp) {
     std::lock_guard<std::mutex> guard(cv_mutex_for_deferred_resp_);
     deferred_resp_ = deferred_resp;
     if (!deferred_resp_) {
-        cv_for_deferred_resp_.notify_one();
+        cv_for_deferred_resp_.notify_all();
     }
 }
 

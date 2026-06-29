@@ -42,7 +42,13 @@ class ResolverStressTest : public NetNativeTestBase {
         ASSERT_NO_FATAL_FAILURE(mDnsClient.SetupMappings(num_hosts, domains, &mappings));
         ASSERT_NO_FATAL_FAILURE(mDnsClient.SetupDNSServers(MAXNS, mappings, &dns, &servers));
 
-        ASSERT_TRUE(mDnsClient.SetResolversForNetwork(servers));
+        auto params = DnsResponderClient::GetDefaultResolverParamsParcel();
+        params.servers = servers;
+        // Use 3000ms and 2 retries, matching the parameters DNS_RESOLVER_BASE_TIMEOUT_MSEC
+        // and DNS_RESOLVER_RETRY_COUNT set in production by DnsManager.java.
+        params.baseTimeoutMsec = 3000;
+        params.retryCount = 2;
+        ASSERT_TRUE(mDnsClient.SetResolversFromParcel(params));
 
         auto t0 = std::chrono::steady_clock::now();
         std::vector<std::thread> threads(num_threads);

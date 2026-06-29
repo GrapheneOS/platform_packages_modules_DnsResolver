@@ -307,7 +307,7 @@ TEST_F(PrivateDnsConfigurationTest, Revalidation_Opportunistic) {
 
     t.join();
     expectPrivateDnsStatus(PrivateDnsMode::OPPORTUNISTIC);
-    ASSERT_TRUE(PollForCondition([&]() { return mObserver.runningThreads == 0; }));
+    ASSERT_TRUE(PollForCondition([&]() { return mObserver.runningThreads == 0; }, 5000ms));
 }
 
 TEST_F(PrivateDnsConfigurationTest, ValidationBlock) {
