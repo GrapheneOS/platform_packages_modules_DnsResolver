@@ -62,27 +62,29 @@ using ValidationCallback = void (*)(uint32_t net_id, uint32_t config_id, bool su
 
 using TagSocketCallback = void (*)(int32_t sock);
 
+void loadDohLib(const char* libName);
+
 extern "C" {
 
 /// Performs static initialization for android logger.
 /// If an invalid level is passed, defaults to logging errors only.
 /// If called more than once, it will have no effect on subsequent calls.
-void doh_init_logger(uint32_t level);
+extern void (*doh_init_logger)(uint32_t level);
 
 /// Set the log level.
 /// If an invalid level is passed, defaults to logging errors only.
-void doh_set_log_level(uint32_t level);
+extern void (*doh_set_log_level)(uint32_t level);
 
 /// Performs the initialization for the DoH engine.
 /// Creates and returns a DoH engine instance.
-DohDispatcher* doh_dispatcher_new(ValidationCallback validation_fn,
-                                  TagSocketCallback tag_socket_fn);
+extern DohDispatcher* (*doh_dispatcher_new)(ValidationCallback validation_fn,
+                                            TagSocketCallback tag_socket_fn);
 
 /// Deletes a DoH engine created by doh_dispatcher_new().
 /// # Safety
 /// `doh` must be a non-null pointer previously created by `doh_dispatcher_new()`
 /// and not yet deleted by `doh_dispatcher_delete()`.
-void doh_dispatcher_delete(DohDispatcher* doh);
+extern void (*doh_dispatcher_delete)(DohDispatcher* doh);
 
 /// Probes and stores the DoH server with the given configurations.
 /// Use the negative errno-style codes as the return value to represent the result.
@@ -90,10 +92,10 @@ void doh_dispatcher_delete(DohDispatcher* doh);
 /// `doh` must be a non-null pointer previously created by `doh_dispatcher_new()`
 /// and not yet deleted by `doh_dispatcher_delete()`.
 /// `url`, `domain`, `ip_addr`, `cert_path` are null terminated strings.
-int32_t doh_server_new(DohDispatcher* doh, uint32_t net_id, uint32_t config_id, const char* url,
-                       const char* domain, const char* ip_addr, uint32_t sk_mark,
-                       const char* cert_path, const FeatureFlags* flags, uint32_t network_type,
-                       uint32_t private_dns_mode);
+extern int32_t (*doh_server_new)(DohDispatcher* doh, uint32_t net_id, uint32_t config_id,
+                                 const char* url, const char* domain, const char* ip_addr,
+                                 uint32_t sk_mark, const char* cert_path, const FeatureFlags* flags,
+                                 uint32_t network_type, uint32_t private_dns_mode);
 
 /// Sends a DNS query via the network associated to the given |net_id, config_id| and waits for the
 /// response. The return code should be either one of the public constant RESULT_* to indicate the
@@ -102,14 +104,14 @@ int32_t doh_server_new(DohDispatcher* doh, uint32_t net_id, uint32_t config_id, 
 /// `doh` must be a non-null pointer previously created by `doh_dispatcher_new()` and not yet
 /// deleted by `doh_dispatcher_delete()`. `dns_query` must point to a buffer at least
 /// `dns_query_len` in size. `response` must point to a buffer at least `response_len` in size.
-ssize_t doh_query(DohDispatcher* doh, uint32_t net_id, uint32_t config_id, uint8_t* dns_query,
-                  size_t dns_query_len, uint8_t* response, size_t response_len,
-                  uint64_t timeout_ms);
+extern ssize_t (*doh_query)(DohDispatcher* doh, uint32_t net_id, uint32_t config_id,
+                            uint8_t* dns_query, size_t dns_query_len, uint8_t* response,
+                            size_t response_len, uint64_t timeout_ms);
 
-/// Clears the DoH servers associated with the given |net_idid, config_id|.
+/// Clears the DoH servers associated with the given |net_id, config_id|.
 /// # Safety
 /// `doh` must be a non-null pointer previously created by `doh_dispatcher_new()`
 /// and not yet deleted by `doh_dispatcher_delete()`.
-void doh_server_delete(DohDispatcher* doh, uint32_t net_id, uint32_t config_id);
+extern void (*doh_server_delete)(DohDispatcher* doh, uint32_t net_id, uint32_t config_id);
 
 }  // extern "C"

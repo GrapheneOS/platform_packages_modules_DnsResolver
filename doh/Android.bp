@@ -1,0 +1,23 @@
+package {
+    default_team: "trendy_team_fwk_core_networking",
+    default_applicable_licenses: ["packages_modules_DnsResolver_license"],
+}
+
+cc_library_headers {
+    name: "libdns_doh_headers",
+    export_include_dirs: ["."],
+    apex_available: ["com.android.tethering"],
+    min_sdk_version: "apex_inherit",
+}
+
+cc_library_static {
+    name: "libdns_doh",
+    srcs: ["doh.cpp"],
+    export_include_dirs: ["."],
+    shared_libs: [
+        "libbase",
+        "liblog",
+    ],
+    apex_available: ["com.android.tethering"],
+    min_sdk_version: "apex_inherit",
+}

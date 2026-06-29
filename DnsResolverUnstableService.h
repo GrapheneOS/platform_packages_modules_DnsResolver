@@ -19,8 +19,8 @@ class DnsResolverUnstableService
 
     ::ndk::ScopedAStatus initialize(
             const std::shared_ptr<
-                    aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback>& callback)
-            override;
+                    aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback>& callback,
+            const std::string& dohLibName) override;
 
     ::ndk::ScopedAStatus setDnsForwarding(
             int32_t downstreamIfIndex,
