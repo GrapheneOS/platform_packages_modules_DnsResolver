@@ -235,22 +235,9 @@ class ResolverTest : public NetNativeTestBase {
         SetMdnsRoute();
         mIsResolverOptionIPCSupported =
                 DnsResponderClient::isRemoteVersionSupported(mDnsClient.resolvService(), 9);
-        if (mDnsClient.resolvUnstableService()) {
-            mDnsClient.resolvUnstableService()->isProxyEnabled(&mWasProxyEnabled);
-            mDnsClient.resolvUnstableService()->disableProxyForTest();
-        }
     }
 
     void TearDown() {
-        // Restore DNS proxy which was killed in SetUp() if it was originally alive, otherwise
-        // ensure it is unbound to avoid leaving port 53 bound for other test suites.
-        if (mDnsClient.resolvUnstableService()) {
-            if (mWasProxyEnabled) {
-                mDnsClient.resolvUnstableService()->enableProxyForTest();
-            } else {
-                mDnsClient.resolvUnstableService()->disableProxyForTest();
-            }
-        }
         // Ensure the dump works at the end of each test.
         DumpResolverService();
         RemoveMdnsRoute();
@@ -265,6 +252,10 @@ class ResolverTest : public NetNativeTestBase {
     void StartDns(test::DNSResponder& dns, const std::vector<DnsRecord>& records) {
         for (const auto& r : records) {
             dns.addMapping(r.host_name, r.type, r.addr);
+        }
+
+        if (dns.listen_service() == "53") {
+            mDnsClient.disableProxyForTest();
         }
 
         ASSERT_TRUE(dns.startServer());
@@ -428,7 +419,6 @@ class ResolverTest : public NetNativeTestBase {
     DnsResponderClient mDnsClient;
 
     bool mIsResolverOptionIPCSupported = false;
-    bool mWasProxyEnabled = false;
 
     // Use a shared static DNS listener for all tests to avoid registering lots of listeners
     // which may be released late until process terminated. Currently, registered DNS listener

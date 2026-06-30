@@ -304,24 +304,9 @@ TEST_F(DnsResolverBinderTest, RegisterEventListener_onDnsEvent) {
       public:
         explicit ScopedDnsClientInitializer(DnsResponderClient& dnsClient) : mDnsClient(dnsClient) {
             mDnsClient.SetUp();
-            // RegisterEventListener_onDnsEvent calls disableProxyForTest() so it can run its own
-            // DNS server on port 53. Restore binding in destructor below if proxy was originally
-            // alive.
-            if (mDnsClient.resolvUnstableService()) {
-                mDnsClient.resolvUnstableService()->isProxyEnabled(&mWasProxyEnabled);
-                mDnsClient.resolvUnstableService()->disableProxyForTest();
-            }
+            mDnsClient.disableProxyForTest();
         }
-        ~ScopedDnsClientInitializer() {
-            if (mDnsClient.resolvUnstableService()) {
-                if (mWasProxyEnabled) {
-                    mDnsClient.resolvUnstableService()->enableProxyForTest();
-                } else {
-                    mDnsClient.resolvUnstableService()->disableProxyForTest();
-                }
-            }
-            mDnsClient.TearDown();
-        }
+        ~ScopedDnsClientInitializer() { mDnsClient.TearDown(); }
 
         ScopedDnsClientInitializer(const ScopedDnsClientInitializer&) = delete;
         ScopedDnsClientInitializer& operator=(const ScopedDnsClientInitializer&) = delete;
@@ -330,7 +315,6 @@ TEST_F(DnsResolverBinderTest, RegisterEventListener_onDnsEvent) {
 
       private:
         DnsResponderClient& mDnsClient;
-        bool mWasProxyEnabled = false;
     };
 
     DnsResponderClient dnsClient;
