@@ -21,6 +21,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <tuple>
 
 #include <android-base/thread_annotations.h>
 #include <netdutils/Slice.h>
@@ -51,17 +52,18 @@ class DnsTlsDispatcher : public PrivateDnsValidationObserver {
     // The order in which servers from |tlsServers| are queried may not be the
     // order passed in by the caller.
     DnsTlsTransport::Response query(const std::list<DnsTlsServer>& tlsServers,
-                                    ResState* _Nonnull statp, const netdutils::Slice query,
-                                    const netdutils::Slice ans, int* _Nonnull resplen,
-                                    bool dotQuickFallback);
+                                    ResState* _Nonnull statp,
+                                    const netdutils::Slice query, const netdutils::Slice ans,
+                                    int* _Nonnull resplen, bool dotQuickFallback);
 
     // Given a |query|, sends it to the server on the network indicated by |mark|,
     // and writes the response into |ans|, and indicates the number of bytes written in |resplen|.
     // If the whole procedure above triggers (or experiences) any new connection, |connectTriggered|
     // is set. Returns a success or error code.
-    DnsTlsTransport::Response query(const DnsTlsServer& server, unsigned netId, unsigned mark,
-                                    const netdutils::Slice query, const netdutils::Slice ans,
-                                    int* _Nonnull resplen, bool* _Nonnull connectTriggered);
+    DnsTlsTransport::Response query(const DnsTlsServer& server,
+                                    unsigned mark, const netdutils::Slice query,
+                                    const netdutils::Slice ans, int* _Nonnull resplen,
+                                    bool* _Nonnull connectTriggered);
 
     // Implement PrivateDnsValidationObserver.
     void onValidationStateUpdate(const std::string&, Validation, uint32_t) override{};
@@ -82,20 +84,15 @@ class DnsTlsDispatcher : public PrivateDnsValidationObserver {
     // Transport is a thin wrapper around DnsTlsTransport, adding reference counting and
     // usage monitoring so we can expire idle sessions from the cache.
     struct Transport {
-        Transport(const DnsTlsServer& server, unsigned mark, unsigned netId,
-                  IDnsTlsSocketFactory* _Nonnull factory, int triggerThr, int unusableThr,
-                  int timeout)
+        Transport(const DnsTlsServer& server, unsigned mark, IDnsTlsSocketFactory* _Nonnull factory,
+                  int triggerThr, int unusableThr, int timeout)
             : transport(server, mark, factory),
-              mNetId(netId),
               triggerThreshold(triggerThr),
               unusableThreshold(unusableThr),
               mTimeout(timeout) {}
 
         // DnsTlsTransport is thread-safe, so it doesn't need to be guarded.
         DnsTlsTransport transport;
-
-        // The expected network, assigned from dns_netid, to which Transport will send DNS packets.
-        const unsigned mNetId;
 
         // This use counter and timestamp are used to ensure that only idle sessions are
         // destroyed.
@@ -145,8 +142,7 @@ class DnsTlsDispatcher : public PrivateDnsValidationObserver {
         const std::chrono::milliseconds mTimeout;
     };
 
-    Transport* _Nullable addTransport(const DnsTlsServer& server, unsigned mark, unsigned netId)
-            REQUIRES(sLock);
+    Transport* _Nullable addTransport(const DnsTlsServer& server, unsigned mark) REQUIRES(sLock);
     Transport* _Nullable getTransport(const Key& key) REQUIRES(sLock);
 
     // Cache of reusable DnsTlsTransports.  Transports stay in cache as long as
@@ -169,7 +165,7 @@ class DnsTlsDispatcher : public PrivateDnsValidationObserver {
 
     // Return a sorted list of usable DnsTlsServers in preference order.
     std::list<DnsTlsServer> getOrderedAndUsableServerList(const std::list<DnsTlsServer>& tlsServers,
-                                                          unsigned netId, unsigned mark);
+                                                          unsigned mark);
 
     // Trivial factory for DnsTlsSockets.  Dependency injection is only used for testing.
     std::unique_ptr<IDnsTlsSocketFactory> mFactory;
