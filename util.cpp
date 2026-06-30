@@ -79,7 +79,7 @@ bool checkCallingPermission(const char* permission, pid_t pid, uid_t uid) {
 
     auto callback = DnsResolverUnstableService::getInstance().getCallback();
     if (callback == nullptr) {
-        LOG(ERROR) << "setDnsResolverUnstableCallback not called, can't check permissions";
+        LOG(ERROR) << "IDnsResolverUnstable::initialize() not called, can't check permissions";
         return false;
     }
     bool hasPerm = false;
