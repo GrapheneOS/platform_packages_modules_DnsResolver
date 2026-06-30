@@ -300,8 +300,41 @@ TEST_F(DnsResolverBinderTest, RegisterEventListener_onDnsEvent) {
     // TODO: Setup device configuration and DNS responser server as resolver test does.
     // Currently, leave DNS related configuration in this test because only it needs DNS
     // client-server testing environment.
+    class ScopedDnsClientInitializer {
+      public:
+        explicit ScopedDnsClientInitializer(DnsResponderClient& dnsClient) : mDnsClient(dnsClient) {
+            mDnsClient.SetUp();
+            // RegisterEventListener_onDnsEvent calls disableProxyForTest() so it can run its own
+            // DNS server on port 53. Restore binding in destructor below if proxy was originally
+            // alive.
+            if (mDnsClient.resolvUnstableService()) {
+                mDnsClient.resolvUnstableService()->isProxyEnabled(&mWasProxyEnabled);
+                mDnsClient.resolvUnstableService()->disableProxyForTest();
+            }
+        }
+        ~ScopedDnsClientInitializer() {
+            if (mDnsClient.resolvUnstableService()) {
+                if (mWasProxyEnabled) {
+                    mDnsClient.resolvUnstableService()->enableProxyForTest();
+                } else {
+                    mDnsClient.resolvUnstableService()->disableProxyForTest();
+                }
+            }
+            mDnsClient.TearDown();
+        }
+
+        ScopedDnsClientInitializer(const ScopedDnsClientInitializer&) = delete;
+        ScopedDnsClientInitializer& operator=(const ScopedDnsClientInitializer&) = delete;
+        ScopedDnsClientInitializer(ScopedDnsClientInitializer&&) = delete;
+        ScopedDnsClientInitializer& operator=(ScopedDnsClientInitializer&&) = delete;
+
+      private:
+        DnsResponderClient& mDnsClient;
+        bool mWasProxyEnabled = false;
+    };
+
     DnsResponderClient dnsClient;
-    dnsClient.SetUp();
+    ScopedDnsClientInitializer dnsClientGuard(dnsClient);
 
     // Setup DNS responder server.
     constexpr char listen_srv[] = "53";
@@ -345,8 +378,6 @@ TEST_F(DnsResolverBinderTest, RegisterEventListener_onDnsEvent) {
 
     // Verify that all testcases are passed.
     EXPECT_TRUE(testOnDnsEvent->isVerified());
-
-    dnsClient.TearDown();
 }
 
 // TODO: Need to test more than one server cases.
