@@ -162,7 +162,8 @@ int PrivateDnsConfiguration::setDot(int32_t netId, uint32_t mark,
     std::map<ServerIdentity, DnsTlsServer> tmp;
     for (const auto& s : servers) {
         // The IP addresses are guaranteed to be valid.
-        DnsTlsServer server(IPAddress::forString(s));
+        // TODO: Use a real config ID when it's available.
+        DnsTlsServer server(IPAddress::forString(s), netId, /*configId=*/ 0);
         server.name = name;
         server.certificate = caCert;
         server.mark = mark;

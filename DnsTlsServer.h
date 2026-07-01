@@ -39,6 +39,12 @@ struct DnsTlsServer {
         : DnsTlsServer(netdutils::IPSockAddr(ip, kDotPort)) {}
     explicit DnsTlsServer(const netdutils::IPSockAddr& addr) : ss(addr) {}
 
+    DnsTlsServer(const netdutils::IPSockAddr& addr, unsigned netId, unsigned configId)
+        : ss(addr), netId(netId), configId(configId) {}
+
+    DnsTlsServer(const netdutils::IPAddress& ip, unsigned netId, unsigned configId)
+        : DnsTlsServer(netdutils::IPSockAddr(ip, kDotPort), netId, configId) {}
+
     // The server location, including IP and port.
     // TODO: make it const.
     sockaddr_storage ss = {};
@@ -56,6 +62,15 @@ struct DnsTlsServer {
     // Placeholder.  More protocols might be defined in the future.
     // TODO: make it const.
     int protocol = IPPROTO_TCP;
+
+    // The network ID associated with this server configuration.
+    // TODO: make it const.
+    unsigned netId = 0;
+
+    // The configuration profile ID associated with this server configuration.
+    // TODO: make it const.
+    unsigned configId = 0;
+
 
     // Exact comparison of DnsTlsServer objects
     bool operator<(const DnsTlsServer& other) const;

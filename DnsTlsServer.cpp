@@ -112,7 +112,7 @@ bool AddressComparator::operator() (const DnsTlsServer& x, const DnsTlsServer& y
 
 // Returns a tuple of references to the elements of s.
 auto make_tie(const DnsTlsServer& s) {
-    return std::tie(s.ss, s.name, s.protocol);
+    return std::tie(s.ss, s.name, s.protocol, s.netId, s.configId);
 }
 
 bool DnsTlsServer::operator <(const DnsTlsServer& other) const {
@@ -132,7 +132,7 @@ std::string DnsTlsServer::toIpString() const {
 }
 
 std::string DnsTlsServer::toString() const {
-    return fmt::format("{{{}/{}}}", toIpString(), name);
+    return fmt::format("{{{}/{}}}-netId({})-configId({})", toIpString(), name, netId, configId);
 }
 
 }  // namespace net
