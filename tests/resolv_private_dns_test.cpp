@@ -310,6 +310,15 @@ class BasePrivateDnsTest : public BaseTest {
         EXPECT_EQ(doh.queries(), dohQueries) << "Queries: " << doh_backend.dumpQueries();
     }
 
+    void expectQueriesFor(const char* host_name, int dnsQueries, int dotQueries, int dohQueries) {
+        EXPECT_EQ(GetNumQueries(dns, host_name), static_cast<size_t>(dnsQueries))
+                << "Queries: " << dns.dumpQueries();
+        EXPECT_EQ(GetNumQueries(dot_backend, host_name), static_cast<size_t>(dotQueries))
+                << "Queries: " << dot_backend.dumpQueries();
+        EXPECT_EQ(GetNumQueries(doh_backend, host_name), static_cast<size_t>(dohQueries))
+                << "Queries: " << doh_backend.dumpQueries();
+    }
+
     // Used when a DoH probe is sent while the DoH server doesn't respond.
     void waitForDohValidationTimeout() {
         std::this_thread::sleep_for(kExpectedDohValidationTimeWhenTimeout);
@@ -941,6 +950,11 @@ TEST_F(PrivateDnsDohTest, TemporaryConnectionStalled) {
     dot.clearQueries();
     doh.clearQueries();
     dns.clearQueries();
+    // Frontend clearQueries() only resets atomic query counters on the proxy frontends; it does not
+    // clear the query records in the backend DNS servers. Clear the backends explicitly so their
+    // query logs and failure dumps (dumpQueries) do not retain earlier validation probe queries.
+    dot_backend.clearQueries();
+    doh_backend.clearQueries();
 
     EXPECT_TRUE(doh.block_sending(true));
     Stopwatch s;
@@ -951,7 +965,7 @@ TEST_F(PrivateDnsDohTest, TemporaryConnectionStalled) {
 
     expectAnswersValid(fd, AF_INET, kQueryAnswerA);
     EXPECT_GT(s.timeTakenUs() / 1000, connectionStalledTimeMs);
-    EXPECT_NO_FAILURE(expectQueries(0 /* dns */, 0 /* dot */, 1 /* doh */));
+    EXPECT_NO_FAILURE(expectQueriesFor(kQueryHostname, 0 /* dns */, 0 /* dot */, 1 /* doh */));
 }
 
 // (b/207301204): Tests that the DnsResolver will try DoT rather than DoH if there are excess
