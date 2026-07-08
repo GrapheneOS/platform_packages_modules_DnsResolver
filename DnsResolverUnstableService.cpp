@@ -57,7 +57,7 @@ DnsResolverUnstableService& DnsResolverUnstableService::getInstance() {
     return *unstableService;
 }
 
-ScopedAStatus DnsResolverUnstableService::setDnsResolverUnstableCallback(
+ScopedAStatus DnsResolverUnstableService::initialize(
         const std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback>&
                 callback) {
     ENFORCE_SYSTEM();

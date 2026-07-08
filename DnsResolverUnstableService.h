@@ -15,7 +15,7 @@ class DnsResolverUnstableService
   public:
     ::ndk::ScopedAStatus isAlive(bool* alive) override;
 
-    ::ndk::ScopedAStatus setDnsResolverUnstableCallback(
+    ::ndk::ScopedAStatus initialize(
             const std::shared_ptr<
                     aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback>& callback)
             override;
