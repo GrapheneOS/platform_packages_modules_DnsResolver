@@ -7,6 +7,8 @@
 #include <memory>
 #include <mutex>
 
+#include <android-base/thread_annotations.h>
+
 namespace android {
 namespace net {
 
@@ -43,8 +45,10 @@ class DnsResolverUnstableService
     getCallback();
 
   private:
-    std::mutex mCallbackMutex;
-    std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback> mCallback;
+    std::mutex mInitializeMutex;
+    std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback> mCallback
+            GUARDED_BY(mInitializeMutex);
+    bool mInitialized GUARDED_BY(mInitializeMutex) = false;
 };
 
 }  // namespace net

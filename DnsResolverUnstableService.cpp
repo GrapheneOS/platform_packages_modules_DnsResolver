@@ -64,14 +64,19 @@ ScopedAStatus DnsResolverUnstableService::initialize(
     if (callback.get() == nullptr) {
         return ScopedAStatus::fromExceptionCode(EX_NULL_POINTER);
     }
-    std::lock_guard guard(mCallbackMutex);
+    std::lock_guard guard(mInitializeMutex);
+    if (mInitialized) {
+        return ScopedAStatus::fromExceptionCodeWithMessage(
+                EX_ILLEGAL_STATE, "IDnsResolverUnstable already initialized");
+    }
+    mInitialized = true;
     mCallback = callback;
     return ScopedAStatus::ok();
 }
 
 std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback>
 DnsResolverUnstableService::getCallback() {
-    std::lock_guard guard(mCallbackMutex);
+    std::lock_guard guard(mInitializeMutex);
     return mCallback;
 }
 
