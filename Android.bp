@@ -439,6 +439,7 @@ filegroup {
     name: "resolv_unit_test_files",
     srcs: [
         "DnsQueryLogTest.cpp",
+        "DnsResolverServiceTest.cpp",
         "DnsStatsTest.cpp",
         "ExperimentsTest.cpp",
         "OperationLimiterTest.cpp",

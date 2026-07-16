@@ -309,22 +309,31 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 #pragma clang diagnostic pop
 
 ::ndk::ScopedAStatus DnsResolverService::getUnstableInterface(::ndk::SpAIBinder* _aidl_return) {
-    uid_t uid = AIBinder_getCallingUid();
+    const uid_t uid = AIBinder_getCallingUid();
 
-    // HACK: Allow tests running as root to call this function.
-    const bool isDebuggableAndRoot = (uid == AID_ROOT) && isDebuggable();
-    const bool isFirstSystemCaller =
-            (uid == AID_SYSTEM) && !mUnstableInterfaceExposedToSystem.exchange(true);
-    const bool isNetworkStack = (uid == AID_NETWORK_STACK);
-
-    if (!isNetworkStack && !isFirstSystemCaller && !isDebuggableAndRoot) {
-        return ::ndk::ScopedAStatus::fromExceptionCodeWithMessage(
-                EX_UNSUPPORTED_OPERATION,
-                "Usage of getUnstableInterface() is reserved by com.android.tethering module");
+    switch (uid) {
+        case AID_NETWORK_STACK:
+            // Allowed.
+            break;
+        case AID_SYSTEM:
+            if (mUnstableInterfaceExposedToSystem.exchange(true)) {
+                return ::ndk::ScopedAStatus::fromExceptionCodeWithMessage(
+                        EX_UNSUPPORTED_OPERATION, "Already called by AID_SYSTEM");
+            }
+            break;
+        case AID_ROOT:  // HACK: Allow tests running as root to call this function.
+            if (!isDebuggable()) {
+                return ::ndk::ScopedAStatus::fromExceptionCodeWithMessage(
+                        EX_SECURITY, "AID_ROOT is only allowed on debuggable builds");
+            }
+            break;
+        default: {
+            const std::string msg = fmt::format("Unauthorized caller UID {}", uid);
+            return ::ndk::ScopedAStatus::fromExceptionCodeWithMessage(EX_SECURITY, msg.c_str());
+        }
     }
 
     *_aidl_return = DnsResolverUnstableService::getInstance().asBinder();
-
     return ::ndk::ScopedAStatus::ok();
 }
 
