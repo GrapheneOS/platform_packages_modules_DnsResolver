@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <android-base/logging.h>
 #include <arpa/nameser.h>
 #include <netdb.h>
 
@@ -113,14 +114,24 @@ class ScopedSetDataSaverByBPF {
 
 class ScopedChangeUID {
   public:
-    ScopedChangeUID(uid_t testUid) : mTestUid(testUid), mSavedUid(getuid()) {
-        EXPECT_TRUE(seteuid(mTestUid) == 0);
+    ScopedChangeUID(uid_t testUid) {
+        if (int rc = getresuid(&mSavedRuid, &mSavedEuid, &mSavedSuid); rc != 0) {
+            PLOG(FATAL) << "getresuid failed, rc=" << rc;
+        }
+        if (int rc = setresuid(testUid, testUid, mSavedEuid); rc != 0) {
+            PLOG(FATAL) << "setresuid failed to drop privileges to " << testUid << ", rc=" << rc;
+        }
     };
-    ~ScopedChangeUID() { EXPECT_TRUE(seteuid(mSavedUid) == 0); }
+    ~ScopedChangeUID() {
+        if (int rc = setresuid(mSavedRuid, mSavedEuid, mSavedSuid); rc != 0) {
+            PLOG(FATAL) << "setresuid failed to restore privileges, rc=" << rc;
+        }
+    }
 
   private:
-    const uid_t mTestUid;
-    const uid_t mSavedUid;
+    uid_t mSavedRuid;
+    uid_t mSavedEuid;
+    uid_t mSavedSuid;
 };
 
 class ScopedSystemProperties {
