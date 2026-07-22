@@ -507,6 +507,7 @@ TEST_F(PrivateDnsConfigurationTest, GetStatusForMetrics) {
     // Set 1 unencrypted server and 2 encrypted servers (one will pass DoT validation; the other
     // will fail. Both of them don't support DoH).
     EXPECT_EQ(mPdc.set(mNetId, kMark, {kServer2}, {kServer1, kServer2}), 0);
+    expectPrivateDnsStatus(PrivateDnsMode::OPPORTUNISTIC);
     ASSERT_TRUE(PollForCondition([&]() { return mObserver.runningThreads == 0; }));
 
     // Get the metric before call clear().

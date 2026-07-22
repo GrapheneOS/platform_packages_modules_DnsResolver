@@ -65,6 +65,7 @@ namespace android {
 namespace net {
 bool checkCallingPermission(const char* permission, pid_t pid, uid_t uid) {
     // If the caller is the system UID, don't check permissions.
+    // If the caller is root and the system is debuggable, don't check permissions.
     // Otherwise, if the system server's binder thread pool is full, and all the threads are
     // blocked on a thread that's waiting for us to complete, we deadlock. http://b/69389492
     //
@@ -73,7 +74,7 @@ bool checkCallingPermission(const char* permission, pid_t pid, uid_t uid) {
     //    and NETWORK_STACK, which the system server always has (or MAINLINE_NETWORK_STACK, which
     //    is equivalent to having both CONNECTIVITY_INTERNAL and NETWORK_STACK).
     // 2. AID_SYSTEM always has all permissions. See ActivityManager#checkComponentPermission.
-    if (uid == AID_SYSTEM) {
+    if (uid == AID_SYSTEM || (uid == AID_ROOT && isDebuggable())) {
         return true;
     }
 

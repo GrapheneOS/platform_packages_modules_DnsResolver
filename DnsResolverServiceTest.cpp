@@ -18,6 +18,7 @@
 
 #include <sys/types.h>
 #include <unistd.h>
+#include <thread>
 
 #include <gtest/gtest.h>
 #include <netdutils/NetNativeTestBase.h>
@@ -29,7 +30,16 @@
 namespace android {
 namespace net {
 
-class DnsResolverServiceTest : public NetNativeTestBase {};
+class DnsResolverServiceTest : public NetNativeTestBase {
+  protected:
+    ::ndk::ScopedAStatus getUnstableInterface(const std::shared_ptr<DnsResolverService>& service,
+                                              ::ndk::SpAIBinder* binder) {
+        ::ndk::ScopedAStatus status;
+        std::thread t([&]() { status = service->getUnstableInterface(binder); });
+        t.join();
+        return status;
+    }
+};
 
 TEST_F(DnsResolverServiceTest, GetUnstableInterface_SystemUid) {
     // We need to run this test as root to be able to change UID.
@@ -41,10 +51,10 @@ TEST_F(DnsResolverServiceTest, GetUnstableInterface_SystemUid) {
     {
         ScopedChangeUID scopedUid(AID_SYSTEM);
         // First call by AID_SYSTEM succeeds
-        EXPECT_TRUE(service->getUnstableInterface(&binder).isOk());
+        EXPECT_TRUE(getUnstableInterface(service, &binder).isOk());
 
         // Second call by AID_SYSTEM fails with EX_UNSUPPORTED_OPERATION
-        auto status = service->getUnstableInterface(&binder);
+        auto status = getUnstableInterface(service, &binder);
         EXPECT_FALSE(status.isOk());
         EXPECT_EQ(EX_UNSUPPORTED_OPERATION, status.getExceptionCode());
     }
@@ -60,7 +70,7 @@ TEST_F(DnsResolverServiceTest, GetUnstableInterface_UnauthorizedUid) {
     {
         constexpr uid_t kUnauthorizedUid = 12345;
         ScopedChangeUID scopedUid(kUnauthorizedUid);
-        auto status = service->getUnstableInterface(&binder);
+        auto status = getUnstableInterface(service, &binder);
         EXPECT_FALSE(status.isOk());
         EXPECT_EQ(EX_SECURITY, status.getExceptionCode());
     }
@@ -75,7 +85,7 @@ TEST_F(DnsResolverServiceTest, GetUnstableInterface_NetworkStackUid) {
 
     {
         ScopedChangeUID scopedUid(AID_NETWORK_STACK);
-        auto status = service->getUnstableInterface(&binder);
+        auto status = getUnstableInterface(service, &binder);
         EXPECT_TRUE(status.isOk());
         EXPECT_NE(nullptr, binder.get());
     }
@@ -88,7 +98,7 @@ TEST_F(DnsResolverServiceTest, GetUnstableInterface_RootUid) {
     auto service = ::ndk::SharedRefBase::make<DnsResolverService>();
     ::ndk::SpAIBinder binder;
 
-    auto status = service->getUnstableInterface(&binder);
+    auto status = getUnstableInterface(service, &binder);
     if (isDebuggable()) {
         EXPECT_TRUE(status.isOk());
     } else {
