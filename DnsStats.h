@@ -108,23 +108,38 @@ class StatsRecords {
 
 // DnsStats class manages the statistics of DNS servers or MDNS multicast addresses per netId.
 // The class itself is not thread-safe.
+struct StatsKey {
+    unsigned configId;
+
+    // Each configId maps to a single fixed protocol, except for kCleartextConfigId, which supports
+    // PROTO_TCP, PROTO_UDP, and PROTO_MDNS.
+    Protocol protocol;
+    bool operator<(const StatsKey& o) const {
+        return std::tie(configId, protocol) < std::tie(o.configId, o.protocol);
+    }
+};
+
 class DnsStats {
   public:
     // Add |addrs| to the map, and remove no-longer-used addresses.
     // Return true if they are successfully added; otherwise, return false.
-    bool setAddrs(const std::vector<netdutils::IPSockAddr>& addrs, Protocol protocol);
+    bool setAddrs(const StatsKey& key, const std::vector<netdutils::IPSockAddr>& addrs);
+
+    // Remove the |key| and its corresponding stats from the map.
+    void removeAddrs(const StatsKey& key);
 
     // Return true if |record| is successfully added into |server|'s stats; otherwise, return false.
-    bool addStats(const netdutils::IPSockAddr& server, const DnsQueryEvent& record);
+    bool addStats(const StatsKey& key, const netdutils::IPSockAddr& server,
+                  const DnsQueryEvent& record);
 
-    std::vector<netdutils::IPSockAddr> getSortedServers(Protocol protocol) const;
+    std::vector<netdutils::IPSockAddr> getSortedServers(const StatsKey& key) const;
 
     // Returns the average query latency in microseconds.
-    std::optional<std::chrono::microseconds> getAverageLatencyUs(Protocol protocol) const;
+    std::optional<std::chrono::microseconds> getAverageLatencyUs(const StatsKey& key) const;
 
     void dump(netdutils::DumpWriter& dw);
 
-    std::vector<StatsData> getStats(Protocol protocol) const;
+    std::vector<StatsData> getStats(const StatsKey& key) const;
 
     // TODO: Compatible support for getResolverInfo().
 
@@ -132,7 +147,7 @@ class DnsStats {
 
   private:
     using StatsMap = std::map<netdutils::IPSockAddr, StatsRecords>;
-    std::map<Protocol, StatsMap> mStats;
+    std::map<StatsKey, StatsMap> mStats;
 };
 
 }  // namespace android::net

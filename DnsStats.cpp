@@ -170,10 +170,10 @@ void StatsRecords::incrementSkippedCount() {
     mSkippedCount = std::min(mSkippedCount + 1, kMaxQuality);
 }
 
-bool DnsStats::setAddrs(const std::vector<netdutils::IPSockAddr>& addrs, Protocol protocol) {
+bool DnsStats::setAddrs(const StatsKey& key, const std::vector<netdutils::IPSockAddr>& addrs) {
     if (!ensureNoInvalidIp(addrs)) return false;
 
-    StatsMap& statsMap = mStats[protocol];
+    StatsMap& statsMap = mStats[key];
     for (const auto& addr : addrs) {
         statsMap.try_emplace(addr, StatsRecords(addr, kLogSize));
     }
@@ -194,11 +194,16 @@ bool DnsStats::setAddrs(const std::vector<netdutils::IPSockAddr>& addrs, Protoco
     return true;
 }
 
-bool DnsStats::addStats(const IPSockAddr& ipSockAddr, const DnsQueryEvent& record) {
+void DnsStats::removeAddrs(const StatsKey& key) {
+    mStats.erase(key);
+}
+
+bool DnsStats::addStats(const StatsKey& key, const IPSockAddr& ipSockAddr,
+                        const DnsQueryEvent& record) {
     if (ipSockAddr.ip() == INVALID_IPADDRESS) return false;
 
     bool added = false;
-    for (auto& [sockAddr, statsRecords] : mStats[record.protocol()]) {
+    for (auto& [sockAddr, statsRecords] : mStats[key]) {
         if (sockAddr == ipSockAddr) {
             const StatsRecords::Record rec = {
                     .rcode = record.rcode(),
@@ -215,12 +220,12 @@ bool DnsStats::addStats(const IPSockAddr& ipSockAddr, const DnsQueryEvent& recor
     return added;
 }
 
-std::vector<IPSockAddr> DnsStats::getSortedServers(Protocol protocol) const {
+std::vector<IPSockAddr> DnsStats::getSortedServers(const StatsKey& key) const {
     // DoT unsupported. The handshake overhead is expensive, and the connection will hang for a
     // while. Need to figure out if it is worth doing for DoT servers.
-    if (protocol == PROTO_DOT) return {};
+    if (key.protocol == PROTO_DOT) return {};
 
-    auto it = mStats.find(protocol);
+    auto it = mStats.find(key);
     if (it == mStats.end()) return {};
 
     // Sorting on insertion in decreasing order.
@@ -238,8 +243,8 @@ std::vector<IPSockAddr> DnsStats::getSortedServers(Protocol protocol) const {
     return ret;
 }
 
-std::optional<microseconds> DnsStats::getAverageLatencyUs(Protocol protocol) const {
-    const auto stats = getStats(protocol);
+std::optional<microseconds> DnsStats::getAverageLatencyUs(const StatsKey& key) const {
+    const auto stats = getStats(key);
 
     int count = 0;
     microseconds sum;
@@ -252,11 +257,11 @@ std::optional<microseconds> DnsStats::getAverageLatencyUs(Protocol protocol) con
     return sum / count;
 }
 
-std::vector<StatsData> DnsStats::getStats(Protocol protocol) const {
+std::vector<StatsData> DnsStats::getStats(const StatsKey& key) const {
     std::vector<StatsData> ret;
 
-    if (mStats.find(protocol) != mStats.end()) {
-        for (const auto& [_, statsRecords] : mStats.at(protocol)) {
+    if (mStats.find(key) != mStats.end()) {
+        for (const auto& [_, statsRecords] : mStats.at(key)) {
             ret.push_back(statsRecords.getStatsData());
         }
     }
@@ -264,7 +269,7 @@ std::vector<StatsData> DnsStats::getStats(Protocol protocol) const {
 }
 
 void DnsStats::dump(DumpWriter& dw) {
-    const auto dumpStatsMap = [&](StatsMap& statsMap) {
+    const auto dumpStatsMap = [&](const StatsMap& statsMap) {
         ScopedIndent indentLog(dw);
         if (statsMap.size() == 0) {
             dw.println("<no data>");
@@ -281,20 +286,10 @@ void DnsStats::dump(DumpWriter& dw) {
     dw.println("Server statistics: (total, RTT avg, {rcode:counts}, last update)");
     ScopedIndent indentStats(dw);
 
-    dw.println("over UDP");
-    dumpStatsMap(mStats[PROTO_UDP]);
-
-    dw.println("over DOH");
-    dumpStatsMap(mStats[PROTO_DOH]);
-
-    dw.println("over TLS");
-    dumpStatsMap(mStats[PROTO_DOT]);
-
-    dw.println("over TCP");
-    dumpStatsMap(mStats[PROTO_TCP]);
-
-    dw.println("over MDNS");
-    dumpStatsMap(mStats[PROTO_MDNS]);
+    for (const auto& [key, statsMap] : mStats) {
+        dw.println("Config %u, Protocol %s", key.configId, Protocol_Name(key.protocol).c_str());
+        dumpStatsMap(statsMap);
+    }
 }
 
 }  // namespace android::net

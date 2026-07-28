@@ -143,25 +143,29 @@ DnsTlsTransport::Response DnsTlsDispatcher::query(const std::list<DnsTlsServer>&
             case DnsTlsTransport::Response::success:
                 dnsQueryEvent->set_rcode(
                         static_cast<NsRcode>(reinterpret_cast<HEADER*>(ans.base())->rcode));
-                resolv_stats_add(statp->netid, IPSockAddr::toIPSockAddr(server.ss), dnsQueryEvent);
+                resolv_stats_add(statp->netid, server.configId, IPSockAddr::toIPSockAddr(server.ss),
+                                 dnsQueryEvent);
                 return code;
             case DnsTlsTransport::Response::limit_error:
                 dnsQueryEvent->set_rcode(NS_R_INTERNAL_ERROR);
-                resolv_stats_add(statp->netid, IPSockAddr::toIPSockAddr(server.ss), dnsQueryEvent);
+                resolv_stats_add(statp->netid, server.configId, IPSockAddr::toIPSockAddr(server.ss),
+                                 dnsQueryEvent);
                 return code;
             // These response codes might differ when trying other servers, so
             // keep iterating to see if we can get a different (better) result.
             case DnsTlsTransport::Response::network_error:
                 // Sync from res_tls_send in res_send.cpp
                 dnsQueryEvent->set_rcode(NS_R_TIMEOUT);
-                resolv_stats_add(statp->netid, IPSockAddr::toIPSockAddr(server.ss), dnsQueryEvent);
+                resolv_stats_add(statp->netid, server.configId, IPSockAddr::toIPSockAddr(server.ss),
+                                 dnsQueryEvent);
                 if (dotQuickFallback) {
                     return code;
                 }
                 break;
             case DnsTlsTransport::Response::internal_error:
                 dnsQueryEvent->set_rcode(NS_R_INTERNAL_ERROR);
-                resolv_stats_add(statp->netid, IPSockAddr::toIPSockAddr(server.ss), dnsQueryEvent);
+                resolv_stats_add(statp->netid, server.configId, IPSockAddr::toIPSockAddr(server.ss),
+                                 dnsQueryEvent);
                 break;
             // No "default" statement.
         }

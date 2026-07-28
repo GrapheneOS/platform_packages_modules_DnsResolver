@@ -112,11 +112,15 @@ bool has_named_cache(unsigned netid);
 int resolv_cache_get_expiration(unsigned netid, std::span<const uint8_t> query, time_t* expiration);
 
 // Set addresses to DnsStats for a given network.
-int resolv_stats_set_addrs(unsigned netid, android::net::Protocol proto,
+int resolv_stats_set_addrs(unsigned netid, unsigned configId, android::net::Protocol proto,
                            const std::vector<std::string>& addrs, int port);
 
+// Remove the StatsKey and its corresponding stats from the map for a given network.
+void resolv_stats_remove(unsigned netid, unsigned configId, android::net::Protocol proto);
+
 // Add a statistics record to DnsStats for a given network.
-bool resolv_stats_add(unsigned netid, const android::netdutils::IPSockAddr& server,
+bool resolv_stats_add(unsigned netid, unsigned configId,
+                      const android::netdutils::IPSockAddr& server,
                       const android::net::DnsQueryEvent* record);
 
 /* Retrieve a local copy of the stats for the given netid. The buffer must have space for

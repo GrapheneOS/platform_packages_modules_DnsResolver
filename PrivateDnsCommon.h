@@ -21,6 +21,13 @@ namespace android::net {
 static constexpr int kDohPort = 443;
 static constexpr int kDotPort = 853;
 
+// Config ID used for the legacy code when no config ID is available.
+// TODO: Remove this once the legacy code is removed.
+static constexpr unsigned kLegacyConfigId = 0;
+
+// Config ID used for cleartext DNS.
+static constexpr unsigned kCleartextConfigId = 1;
+
 enum class PrivateDnsTransport : uint8_t {
     kDot,  // DNS over TLS.
     kDoh,  // DNS over HTTPS.
