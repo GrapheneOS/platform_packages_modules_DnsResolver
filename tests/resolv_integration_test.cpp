@@ -2653,6 +2653,39 @@ TEST_F(ResolverTest, Async_EmptyAnswer) {
     EXPECT_EQ("::1.2.3.4", toString(buf, res, AF_INET6));
 }
 
+TEST_F(ResolverTest, ResNSend_MalformedRdata) {
+    constexpr char listen_addr[] = "127.0.0.4";
+    constexpr char host_name[] = "malformed.example.com.";
+    test::DNSResponder dns(listen_addr, test::kDefaultListenService, test::kDefaultErrorCode,
+                           test::DNSResponder::MappingType::DNS_HEADER);
+
+    // Construct a DNSHeader response for AAAA query where answer RR has rtype = AAAA
+    // but rdata is short (4 bytes instead of 16 bytes).
+    test::DNSHeader header(kDefaultDnsHeader);
+    header.questions = {
+            {.qname = {.name = host_name}, .qtype = ns_type::ns_t_aaaa, .qclass = ns_c_in}};
+    header.answers = {{.name = {.name = host_name},
+                       .rtype = ns_type::ns_t_aaaa,
+                       .rclass = ns_c_in,
+                       .ttl = 60,
+                       .rdata = {'1', '2', '3', '4'}}};
+    dns.addMappingDnsHeader(host_name, ns_type::ns_t_aaaa, header);
+    StartDns(dns, {});
+
+    ASSERT_TRUE(mDnsClient.SetResolversForNetwork({listen_addr}));
+
+    int fd = resNetworkQuery(TEST_NETID, "malformed.example.com", ns_c_in, ns_t_aaaa, 0);
+    EXPECT_TRUE(fd != -1);
+
+    uint8_t buf[MAXPACKET] = {};
+    int rcode;
+    int res = getAsyncResponse(fd, &rcode, buf, MAXPACKET);
+    EXPECT_GT(res, 0);
+
+    // Expect EVENT_RES_NSEND event with empty ip_addrs due to invalid rdata length
+    ExpectDnsEvent(INetdEventListener::EVENT_RES_NSEND, 0, "malformed.example.com", {});
+}
+
 TEST_F(ResolverTest, Async_MalformedQuery) {
     constexpr char listen_addr[] = "127.0.0.4";
     constexpr char host_name[] = "howdy.example.com.";
