@@ -195,12 +195,12 @@ int PrivateDnsConfiguration::setDot(int32_t netId, uint32_t mark,
         }
     }
 
-    return resolv_stats_set_addrs(netId, PROTO_DOT, servers, kDotPort);
+    return resolv_stats_set_addrs(netId, kLegacyConfigId, PROTO_DOT, servers, kDotPort);
 }
 
 void PrivateDnsConfiguration::clearDot(int32_t netId) {
     mDotTracker.erase(netId);
-    resolv_stats_set_addrs(netId, PROTO_DOT, {}, kDotPort);
+    resolv_stats_remove(netId, kLegacyConfigId, PROTO_DOT);
 }
 
 PrivateDnsStatus PrivateDnsConfiguration::getStatus(unsigned netId) const {
@@ -644,22 +644,22 @@ int PrivateDnsConfiguration::setDoh(int32_t netId, uint32_t mark,
                        dohId.status);
     mPrivateDnsLog.push(std::move(record));
     LOG(INFO) << __func__ << ": Upgrading server to DoH: " << name;
-    resolv_stats_set_addrs(netId, PROTO_DOH, {dohId.ipAddr}, kDohPort);
+    resolv_stats_set_addrs(netId, kLegacyConfigId, PROTO_DOH, {dohId.ipAddr}, kDohPort);
 
     const FeatureFlags flags = makeDohFeatureFlags();
     LOG(DEBUG) << __func__ << ": " << toString(flags);
 
     const PrivateDnsModes privateDnsMode = convertEnumType(status.mode);
-    return doh_server_new(mDohDispatcher, netId, /* configId= */ 0, dohId.httpsTemplate.c_str(),
+    return doh_server_new(mDohDispatcher, netId, kLegacyConfigId, dohId.httpsTemplate.c_str(),
                          dohId.host.c_str(), dohId.ipAddr.c_str(), mark, caCert.c_str(), &flags,
                          networkType, privateDnsMode);
 }
 
 void PrivateDnsConfiguration::clearDoh(unsigned netId) {
     LOG(DEBUG) << "PrivateDnsConfiguration::clearDoh (" << netId << ")";
-    if (mDohDispatcher != nullptr) doh_server_delete(mDohDispatcher, netId, /* configId= */ 0);
+    if (mDohDispatcher != nullptr) doh_server_delete(mDohDispatcher, netId, kLegacyConfigId);
     mDohTracker.erase(netId);
-    resolv_stats_set_addrs(netId, PROTO_DOH, {}, kDohPort);
+    resolv_stats_remove(netId, kLegacyConfigId, PROTO_DOH);
 }
 
 base::Result<PrivateDnsConfiguration::DohServer> PrivateDnsConfiguration::makeDohServer(
@@ -704,7 +704,7 @@ ssize_t PrivateDnsConfiguration::dohQuery(unsigned netId, const Slice query, con
         // It's safe because mDohDispatcher won't be deleted after initializing.
         if (mDohDispatcher == nullptr) return DOH_RESULT_CAN_NOT_SEND;
     }
-    return doh_query(mDohDispatcher, netId, /* configId= */ 0, query.base(), query.size(),
+    return doh_query(mDohDispatcher, netId, kLegacyConfigId, query.base(), query.size(),
                      answer.base(), answer.size(), timeoutMs);
 }
 

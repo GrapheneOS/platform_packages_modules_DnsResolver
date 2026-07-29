@@ -31,6 +31,7 @@
 #include "DnsResolver.h"
 #include "DnsTlsDispatcher.h"
 #include "PrivateDnsConfiguration.h"
+#include "PrivateDnsCommon.h"
 #include "ResolverEventReporter.h"
 #include "ResolverStats.h"
 #include "resolv_cache.h"
@@ -231,7 +232,7 @@ int ResolverController::setResolverConfiguration(const ResolverParamsParcel& res
     }
 
     if (is_mdns_supported_transport_types(resolverParams.transportTypes)) {
-        if (err = resolv_stats_set_addrs(resolverParams.netId, PROTO_MDNS,
+        if (err = resolv_stats_set_addrs(resolverParams.netId, kCleartextConfigId, PROTO_MDNS,
                                          {"ff02::fb", "224.0.0.251"}, 5353);
             err != 0) {
             return err;

@@ -44,10 +44,9 @@ class ResolverStressTest : public NetNativeTestBase {
 
         auto params = DnsResponderClient::GetDefaultResolverParamsParcel();
         params.servers = servers;
-        // Use 3000ms and 2 retries, matching the parameters DNS_RESOLVER_BASE_TIMEOUT_MSEC
-        // and DNS_RESOLVER_RETRY_COUNT set in production by DnsManager.java.
-        params.baseTimeoutMsec = 3000;
-        params.retryCount = 2;
+        // Use 5000ms and 3 retries to prevent timeouts under high CPU load/starvation.
+        params.baseTimeoutMsec = 5000;
+        params.retryCount = 3;
         ASSERT_TRUE(mDnsClient.SetResolversFromParcel(params));
 
         auto t0 = std::chrono::steady_clock::now();

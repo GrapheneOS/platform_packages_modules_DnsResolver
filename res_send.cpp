@@ -108,6 +108,7 @@
 #include "DnsTlsTransport.h"
 #include "Experiments.h"
 #include "PrivateDnsConfiguration.h"
+#include "PrivateDnsCommon.h"
 #include "netd_resolv/resolv.h"
 #include "private/android_filesystem_config.h"
 
@@ -134,6 +135,8 @@ using android::net::IpVersion;
 using android::net::IV_IPV4;
 using android::net::IV_IPV6;
 using android::net::IV_UNKNOWN;
+using android::net::kCleartextConfigId;
+using android::net::kLegacyConfigId;
 using android::net::LinuxErrno;
 using android::net::NetworkDnsEventReported;
 using android::net::NS_T_AAAA;
@@ -491,7 +494,7 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
         mDnsQueryEvent->set_protocol(PROTO_MDNS);
         mDnsQueryEvent->set_type(getQueryType(msg));
         mDnsQueryEvent->set_linux_errno(static_cast<LinuxErrno>(terrno));
-        resolv_stats_add(statp->netid, receivedMdnsAddr, mDnsQueryEvent);
+        resolv_stats_add(statp->netid, kCleartextConfigId, receivedMdnsAddr, mDnsQueryEvent);
 
         if (resplen > 0) {
             LOG(DEBUG) << __func__ << ": got answer from mDNS:";
@@ -681,7 +684,8 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
                     resolv_cache_add_resolver_stats_sample(statp->netid, revision_id,
                                                            receivedServerAddr, sample,
                                                            params.max_samples);
-                    resolv_stats_add(statp->netid, receivedServerAddr, dnsQueryEvent);
+                    resolv_stats_add(statp->netid, kCleartextConfigId, receivedServerAddr,
+                                     dnsQueryEvent);
                 }
             }
 
@@ -1494,7 +1498,7 @@ ssize_t res_doh_send(ResState* statp, const Slice query, const Slice answer, int
 
     auto dohServerAddr = privateDnsConfiguration.getDohServer(netId);
     if (dohServerAddr.has_value()) {
-        resolv_stats_add(netId, dohServerAddr.value(), dnsQueryEvent);
+        resolv_stats_add(netId, kLegacyConfigId, dohServerAddr.value(), dnsQueryEvent);
     }
 
     return result;
