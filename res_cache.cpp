@@ -61,6 +61,7 @@
 
 #include "DnsStats.h"
 #include "Experiments.h"
+#include "PrivateDnsCommon.h"
 #include "res_comp.h"
 #include "res_debug.h"
 #include "resolv_private.h"
@@ -72,6 +73,7 @@ using aidl::android::net::ResolverParamsParcel;
 using android::net::DnsQueryEvent;
 using android::net::DnsStats;
 using android::net::Experiments;
+using android::net::kCleartextConfigId;
 using android::net::PROTO_TCP;
 using android::net::PROTO_UDP;
 using android::net::Protocol;
@@ -1711,8 +1713,10 @@ int resolv_set_nameservers(const ResolverParamsParcel& params) {
     netconfig->search_domains = filter_domains(params.domains);
 
     // Setup stats for cleartext dns servers.
-    if (!netconfig->dnsStats.setAddrs(netconfig->nameserverSockAddrs, PROTO_TCP) ||
-        !netconfig->dnsStats.setAddrs(netconfig->nameserverSockAddrs, PROTO_UDP)) {
+    if (!netconfig->dnsStats.setAddrs({kCleartextConfigId, PROTO_TCP},
+                                      netconfig->nameserverSockAddrs) ||
+        !netconfig->dnsStats.setAddrs({kCleartextConfigId, PROTO_UDP},
+                                      netconfig->nameserverSockAddrs)) {
         LOG(WARNING) << __func__ << ": netid = " << netid << ", failed to set dns stats";
         return -EINVAL;
     }
@@ -1766,8 +1770,10 @@ void resolv_populate_res_for_net(ResState* statp) {
 
     const bool sortNameservers = Experiments::getInstance()->getFlag("sort_nameservers", 0);
     statp->sort_nameservers = sortNameservers;
-    statp->nsaddrs = sortNameservers ? info->dnsStats.getSortedServers(PROTO_UDP)
-                                     : info->nameserverSockAddrs;
+    statp->nsaddrs =
+            sortNameservers
+                    ? info->dnsStats.getSortedServers({kCleartextConfigId, PROTO_UDP})
+                    : info->nameserverSockAddrs;
     statp->search_domains = info->search_domains;
     statp->tc_mode = info->tc_mode;
     statp->enforce_dns_uid = info->enforceDnsUid;
@@ -1964,8 +1970,8 @@ int resolv_cache_get_expiration(unsigned netid, span<const uint8_t> query, time_
     return 0;
 }
 
-int resolv_stats_set_addrs(unsigned netid, Protocol proto, const std::vector<std::string>& addrs,
-                           int port) {
+int resolv_stats_set_addrs(unsigned netid, unsigned configId, Protocol proto,
+                           const std::vector<std::string>& addrs, int port) {
     std::lock_guard guard(cache_mutex);
     const auto info = find_netconfig_locked(netid);
 
@@ -1981,7 +1987,7 @@ int resolv_stats_set_addrs(unsigned netid, Protocol proto, const std::vector<std
         sockAddrs.push_back(IPSockAddr::toIPSockAddr(addr, port));
     }
 
-    if (!info->dnsStats.setAddrs(sockAddrs, proto)) {
+    if (!info->dnsStats.setAddrs({configId, proto}, sockAddrs)) {
         LOG(WARNING) << __func__ << ": Failed to set " << Protocol_Name(proto) << " on network "
                      << netid;
         return -EINVAL;
@@ -1990,13 +1996,21 @@ int resolv_stats_set_addrs(unsigned netid, Protocol proto, const std::vector<std
     return 0;
 }
 
-bool resolv_stats_add(unsigned netid, const android::netdutils::IPSockAddr& server,
+void resolv_stats_remove(unsigned netid, unsigned configId, Protocol proto) {
+    std::lock_guard guard(cache_mutex);
+    const auto info = find_netconfig_locked(netid);
+    if (info == nullptr) return;
+    info->dnsStats.removeAddrs({configId, proto});
+}
+
+bool resolv_stats_add(unsigned netid, unsigned configId,
+                      const android::netdutils::IPSockAddr& server,
                       const DnsQueryEvent* record) {
     if (record == nullptr) return false;
 
     std::lock_guard guard(cache_mutex);
     if (const auto info = find_netconfig_locked(netid); info != nullptr) {
-        return info->dnsStats.addStats(server, *record);
+        return info->dnsStats.addStats({configId, record->protocol()}, server, *record);
     }
     return false;
 }

@@ -15,6 +15,7 @@
  */
 
 #include <array>
+#include <string>
 
 #include <android-base/test_utils.h>
 #include <gmock/gmock.h>
@@ -22,6 +23,7 @@
 #include <netdutils/NetNativeTestBase.h>
 
 #include "DnsStats.h"
+#include "PrivateDnsCommon.h"
 
 namespace android::net {
 
@@ -29,10 +31,20 @@ using namespace std::chrono_literals;
 using android::netdutils::IPSockAddr;
 using std::chrono::microseconds;
 using std::chrono::milliseconds;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::UnorderedElementsAreArray;
 
 namespace {
+
+constexpr unsigned kDotConfigId = 2;
+constexpr unsigned kDohConfigId = 3;
+
+constexpr StatsKey kCleartextTcpStatsKey = {kCleartextConfigId, PROTO_TCP};
+constexpr StatsKey kCleartextUdpStatsKey = {kCleartextConfigId, PROTO_UDP};
+constexpr StatsKey kCleartextMdnsStatsKey = {kCleartextConfigId, PROTO_MDNS};
+constexpr StatsKey kDotStatsKey = {kDotConfigId, PROTO_DOT};
+constexpr StatsKey kDohStatsKey = {kDohConfigId, PROTO_DOH};
 
 constexpr auto NO_AVERAGE_LATENCY = std::nullopt;
 
@@ -114,61 +126,59 @@ class DnsStatsTest : public NetNativeTestBase {
         return captured.str();
     }
 
+    using ExpectedDump = std::map<StatsKey, std::vector<StatsData>>;
+
     // Get the output string from dump() and check the content.
-    void verifyDumpOutput(const std::vector<StatsData>& tcpData,
-                          const std::vector<StatsData>& udpData,
-                          const std::vector<StatsData>& dotData,
-                          const std::vector<StatsData>& mdnsData,
-                          const std::vector<StatsData>& dohData) {
-        // A pattern to capture three matches:
-        //     server address (empty allowed), the statistics, and the score.
-        const std::regex pattern(R"(\s{4,}([0-9a-fA-F:\.\]\[]*)[ ]?([<(].*[>)])[ ]?(\S*))");
+    void verifyDumpOutput(const ExpectedDump& expected) {
         std::string dumpString = captureDumpOutput();
 
-        const auto check = [&](const std::vector<StatsData>& statsData, const std::string& protocol,
-                               std::string* dumpString) {
-            SCOPED_TRACE(protocol);
-            ASSERT_NE(dumpString->find(protocol), std::string::npos);
-            std::smatch sm;
-
-            // Expect to show something even if none of servers or mdns multicast addresses is set.
-            if (statsData.empty()) {
-                ASSERT_TRUE(std::regex_search(*dumpString, sm, pattern));
-                EXPECT_TRUE(sm[1].str().empty());
-                EXPECT_EQ(sm[2], "<no data>");
-                EXPECT_TRUE(sm[3].str().empty());
-                *dumpString = sm.suffix();
-                return;
-            }
-
-            for (const auto& stats : statsData) {
-                ASSERT_TRUE(std::regex_search(*dumpString, sm, pattern));
-                EXPECT_EQ(sm[1], stats.sockAddr.toString());
-                EXPECT_FALSE(sm[2].str().empty());
-                EXPECT_FALSE(sm[3].str().empty());
-                *dumpString = sm.suffix();
-            }
-        };
-
-        check(udpData, "UDP", &dumpString);
-        check(dohData, "DOH", &dumpString);
-        check(dotData, "TLS", &dumpString);
-        check(tcpData, "TCP", &dumpString);
-        check(mdnsData, "MDNS", &dumpString);
-
-        // Ensure the whole string has been checked.
-        EXPECT_EQ(dumpString, "\n");
-    }
-
-    void verifyDnsStatsContent(Protocol protocol, const std::vector<StatsData>& expectedStats,
-                               const std::optional<microseconds>& expectedAvgLatency) {
-        if (expectedStats.empty()) {
-            EXPECT_THAT(mDnsStats.getStats(protocol), IsEmpty());
+        auto firstConfig = dumpString.find("  Config ");
+        if (expected.empty()) {
+            EXPECT_EQ(firstConfig, std::string::npos);
+            return;
         } else {
-            EXPECT_THAT(mDnsStats.getStats(protocol), UnorderedElementsAreArray(expectedStats));
+            // skip header
+            ASSERT_NE(firstConfig, std::string::npos);
+            dumpString = dumpString.substr(firstConfig);
         }
 
-        EXPECT_EQ(mDnsStats.getAverageLatencyUs(protocol), expectedAvgLatency);
+        for (const auto& [key, expectedStats] : expected) {
+            std::string header = "  Config " + std::to_string(key.configId) + ", Protocol " +
+                                 Protocol_Name(key.protocol) + "\n";
+            // The header must be at the very beginning of the remaining dumpString
+            ASSERT_EQ(dumpString.substr(0, header.length()), header);
+            dumpString = dumpString.substr(header.length());
+
+            // Now consume the block for this key.
+            auto nextConfig = dumpString.find("  Config ");
+            std::string block = (nextConfig == std::string::npos)
+                                        ? dumpString
+                                        : dumpString.substr(0, nextConfig);
+            dumpString = (nextConfig == std::string::npos) ? "" : dumpString.substr(nextConfig);
+
+            if (expectedStats.empty()) {
+                EXPECT_THAT(block, HasSubstr("<no data>"));
+            } else {
+                for (const auto& stats : expectedStats) {
+                    EXPECT_THAT(block, HasSubstr(stats.sockAddr.toString()));
+                    EXPECT_THAT(block, HasSubstr("score{"));
+                }
+            }
+        }
+
+        // After traveling all expected, the remaining dumpString should not contain any "Config "
+        EXPECT_EQ(dumpString.find("Config "), std::string::npos);
+    }
+
+    void verifyDnsStatsContent(const StatsKey& key, const std::vector<StatsData>& expectedStats,
+                               const std::optional<microseconds>& expectedAvgLatency) {
+        if (expectedStats.empty()) {
+            EXPECT_THAT(mDnsStats.getStats(key), IsEmpty());
+        } else {
+            EXPECT_THAT(mDnsStats.getStats(key), UnorderedElementsAreArray(expectedStats));
+        }
+
+        EXPECT_EQ(mDnsStats.getAverageLatencyUs(key), expectedAvgLatency);
     }
 
     DnsStats mDnsStats;
@@ -176,7 +186,7 @@ class DnsStatsTest : public NetNativeTestBase {
 
 TEST_F(DnsStatsTest, SetAddrs) {
     // Check before any operation to mDnsStats.
-    verifyDumpOutput({}, {}, {}, {}, {});
+    verifyDumpOutput({});
 
     static const struct {
         std::vector<std::string> servers;
@@ -218,9 +228,9 @@ TEST_F(DnsStatsTest, SetAddrs) {
             ipSockAddrs.push_back(IPSockAddr::toIPSockAddr(server, 53));
         }
 
-        EXPECT_TRUE(mDnsStats.setAddrs(ipSockAddrs, PROTO_TCP) == isSuccess);
-        EXPECT_TRUE(mDnsStats.setAddrs(ipSockAddrs, PROTO_UDP) == isSuccess);
-        EXPECT_TRUE(mDnsStats.setAddrs(ipSockAddrs, PROTO_DOT) == isSuccess);
+        EXPECT_TRUE(mDnsStats.setAddrs(kCleartextTcpStatsKey, ipSockAddrs) == isSuccess);
+        EXPECT_TRUE(mDnsStats.setAddrs(kCleartextUdpStatsKey, ipSockAddrs) == isSuccess);
+        EXPECT_TRUE(mDnsStats.setAddrs(kDotStatsKey, ipSockAddrs) == isSuccess);
 
         std::vector<StatsData> expectedStats;
         expectedStats.reserve(expectation.size());
@@ -228,12 +238,15 @@ TEST_F(DnsStatsTest, SetAddrs) {
             expectedStats.push_back(makeStatsData(IPSockAddr::toIPSockAddr(exp, 53), 0, 0ms, {}));
         }
 
-        EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_TCP, expectedStats, NO_AVERAGE_LATENCY));
-        EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_UDP, expectedStats, NO_AVERAGE_LATENCY));
-        EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_DOT, expectedStats, NO_AVERAGE_LATENCY));
+        EXPECT_NO_FAILURE(
+                verifyDnsStatsContent(kCleartextTcpStatsKey, expectedStats, NO_AVERAGE_LATENCY));
+        EXPECT_NO_FAILURE(
+                verifyDnsStatsContent(kCleartextUdpStatsKey, expectedStats, NO_AVERAGE_LATENCY));
+        EXPECT_NO_FAILURE(verifyDnsStatsContent(kDotStatsKey, expectedStats, NO_AVERAGE_LATENCY));
     }
 
-    verifyDumpOutput({}, {}, {}, {}, {});
+    verifyDumpOutput(
+            {{kCleartextTcpStatsKey, {}}, {kCleartextUdpStatsKey, {}}, {kDotStatsKey, {}}});
 }
 
 TEST_F(DnsStatsTest, SetServersDifferentPorts) {
@@ -245,18 +258,20 @@ TEST_F(DnsStatsTest, SetServersDifferentPorts) {
     };
 
     // Servers setup fails due to port unset.
-    EXPECT_FALSE(mDnsStats.setAddrs(servers, PROTO_TCP));
-    EXPECT_FALSE(mDnsStats.setAddrs(servers, PROTO_UDP));
-    EXPECT_FALSE(mDnsStats.setAddrs(servers, PROTO_DOT));
+    EXPECT_FALSE(mDnsStats.setAddrs(kCleartextTcpStatsKey, servers));
+    EXPECT_FALSE(mDnsStats.setAddrs(kCleartextUdpStatsKey, servers));
+    EXPECT_FALSE(mDnsStats.setAddrs(kDotStatsKey, servers));
 
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_TCP, {}, NO_AVERAGE_LATENCY));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_UDP, {}, NO_AVERAGE_LATENCY));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_DOT, {}, NO_AVERAGE_LATENCY));
-    verifyDumpOutput({}, {}, {}, {}, {});
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextTcpStatsKey, {}, NO_AVERAGE_LATENCY));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextUdpStatsKey, {}, NO_AVERAGE_LATENCY));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kDotStatsKey, {}, NO_AVERAGE_LATENCY));
+    verifyDumpOutput({});
 
-    EXPECT_TRUE(mDnsStats.setAddrs(std::vector(servers.begin() + 2, servers.end()), PROTO_TCP));
-    EXPECT_TRUE(mDnsStats.setAddrs(std::vector(servers.begin() + 2, servers.end()), PROTO_UDP));
-    EXPECT_TRUE(mDnsStats.setAddrs(std::vector(servers.begin() + 2, servers.end()), PROTO_DOT));
+    EXPECT_TRUE(mDnsStats.setAddrs(kCleartextTcpStatsKey,
+                                   std::vector(servers.begin() + 2, servers.end())));
+    EXPECT_TRUE(mDnsStats.setAddrs(kCleartextUdpStatsKey,
+                                   std::vector(servers.begin() + 2, servers.end())));
+    EXPECT_TRUE(mDnsStats.setAddrs(kDotStatsKey, std::vector(servers.begin() + 2, servers.end())));
 
     const std::vector<StatsData> expectedStats = {
             makeStatsData(servers[2], 0, 0ms, {}), makeStatsData(servers[3], 0, 0ms, {}),
@@ -264,10 +279,14 @@ TEST_F(DnsStatsTest, SetServersDifferentPorts) {
             makeStatsData(servers[6], 0, 0ms, {}), makeStatsData(servers[7], 0, 0ms, {}),
     };
 
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_TCP, expectedStats, NO_AVERAGE_LATENCY));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_UDP, expectedStats, NO_AVERAGE_LATENCY));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_DOT, expectedStats, NO_AVERAGE_LATENCY));
-    verifyDumpOutput(expectedStats, expectedStats, expectedStats, {}, {});
+    EXPECT_NO_FAILURE(
+            verifyDnsStatsContent(kCleartextTcpStatsKey, expectedStats, NO_AVERAGE_LATENCY));
+    EXPECT_NO_FAILURE(
+            verifyDnsStatsContent(kCleartextUdpStatsKey, expectedStats, NO_AVERAGE_LATENCY));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kDotStatsKey, expectedStats, NO_AVERAGE_LATENCY));
+    verifyDumpOutput({{kCleartextTcpStatsKey, expectedStats},
+                      {kCleartextUdpStatsKey, expectedStats},
+                      {kDotStatsKey, expectedStats}});
 }
 
 TEST_F(DnsStatsTest, AddStatsAndClear) {
@@ -282,19 +301,20 @@ TEST_F(DnsStatsTest, AddStatsAndClear) {
     const DnsQueryEvent record = makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 10ms);
     const DnsQueryEvent mdnsrecord = makeDnsQueryEvent(PROTO_MDNS, NS_R_NO_ERROR, 10ms);
 
-    EXPECT_TRUE(mDnsStats.setAddrs(servers, PROTO_TCP));
-    EXPECT_TRUE(mDnsStats.setAddrs(servers, PROTO_UDP));
-    EXPECT_TRUE(mDnsStats.setAddrs(mdnsaddrs, PROTO_MDNS));
+    EXPECT_TRUE(mDnsStats.setAddrs(kCleartextTcpStatsKey, servers));
+    EXPECT_TRUE(mDnsStats.setAddrs(kCleartextUdpStatsKey, servers));
+    EXPECT_TRUE(mDnsStats.setAddrs(kCleartextMdnsStatsKey, mdnsaddrs));
 
-    // Fail to add stats because of incorrect arguments.
-    EXPECT_FALSE(mDnsStats.addStats(IPSockAddr::toIPSockAddr("127.0.0.4", 53), record));
-    EXPECT_FALSE(mDnsStats.addStats(IPSockAddr::toIPSockAddr("127.a.b.4", 53), record));
+    EXPECT_FALSE(mDnsStats.addStats(kCleartextUdpStatsKey,
+                                    IPSockAddr::toIPSockAddr("127.0.0.4", 53), record));
+    EXPECT_FALSE(mDnsStats.addStats(kCleartextUdpStatsKey,
+                                    IPSockAddr::toIPSockAddr("127.a.b.4", 53), record));
 
-    EXPECT_TRUE(mDnsStats.addStats(servers[0], record));
-    EXPECT_TRUE(mDnsStats.addStats(servers[0], record));
-    EXPECT_TRUE(mDnsStats.addStats(servers[1], record));
-    EXPECT_TRUE(mDnsStats.addStats(mdnsaddrs[0], mdnsrecord));
-    EXPECT_TRUE(mDnsStats.addStats(mdnsaddrs[1], mdnsrecord));
+    EXPECT_TRUE(mDnsStats.addStats(kCleartextUdpStatsKey, servers[0], record));
+    EXPECT_TRUE(mDnsStats.addStats(kCleartextUdpStatsKey, servers[0], record));
+    EXPECT_TRUE(mDnsStats.addStats(kCleartextUdpStatsKey, servers[1], record));
+    EXPECT_TRUE(mDnsStats.addStats(kCleartextMdnsStatsKey, mdnsaddrs[0], mdnsrecord));
+    EXPECT_TRUE(mDnsStats.addStats(kCleartextMdnsStatsKey, mdnsaddrs[1], mdnsrecord));
 
     const std::vector<StatsData> expectedStatsForTcp = {
             makeStatsData(servers[0], 0, 0ms, {}),
@@ -310,22 +330,25 @@ TEST_F(DnsStatsTest, AddStatsAndClear) {
             makeStatsData(mdnsaddrs[0], 1, 10ms, {{NS_R_NO_ERROR, 1}}),
     };
 
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_TCP, expectedStatsForTcp, NO_AVERAGE_LATENCY));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_UDP, expectedStatsForUdp, 10ms));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_DOT, {}, NO_AVERAGE_LATENCY));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_MDNS, expectedStatsForMdns, 10ms));
-    verifyDumpOutput(expectedStatsForTcp, expectedStatsForUdp, {}, expectedStatsForMdns, {});
+    EXPECT_NO_FAILURE(
+            verifyDnsStatsContent(kCleartextTcpStatsKey, expectedStatsForTcp, NO_AVERAGE_LATENCY));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextUdpStatsKey, expectedStatsForUdp, 10ms));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kDotStatsKey, {}, NO_AVERAGE_LATENCY));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextMdnsStatsKey, expectedStatsForMdns, 10ms));
+    verifyDumpOutput({{kCleartextTcpStatsKey, expectedStatsForTcp},
+                      {kCleartextUdpStatsKey, expectedStatsForUdp},
+                      {kCleartextMdnsStatsKey, expectedStatsForMdns}});
 
     // Clear stats.
-    EXPECT_TRUE(mDnsStats.setAddrs({}, PROTO_TCP));
-    EXPECT_TRUE(mDnsStats.setAddrs({}, PROTO_UDP));
-    EXPECT_TRUE(mDnsStats.setAddrs({}, PROTO_DOT));
-    EXPECT_TRUE(mDnsStats.setAddrs({}, PROTO_MDNS));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_TCP, {}, NO_AVERAGE_LATENCY));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_UDP, {}, NO_AVERAGE_LATENCY));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_DOT, {}, NO_AVERAGE_LATENCY));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_MDNS, {}, NO_AVERAGE_LATENCY));
-    verifyDumpOutput({}, {}, {}, {}, {});
+    mDnsStats.removeAddrs(kCleartextTcpStatsKey);
+    mDnsStats.removeAddrs(kCleartextUdpStatsKey);
+    mDnsStats.removeAddrs(kDotStatsKey);
+    mDnsStats.removeAddrs(kCleartextMdnsStatsKey);
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextTcpStatsKey, {}, NO_AVERAGE_LATENCY));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextUdpStatsKey, {}, NO_AVERAGE_LATENCY));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kDotStatsKey, {}, NO_AVERAGE_LATENCY));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextMdnsStatsKey, {}, NO_AVERAGE_LATENCY));
+    verifyDumpOutput({});
 }
 
 TEST_F(DnsStatsTest, StatsRemainsInExistentServer) {
@@ -336,24 +359,25 @@ TEST_F(DnsStatsTest, StatsRemainsInExistentServer) {
     const DnsQueryEvent recordNoError = makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 10ms);
     const DnsQueryEvent recordTimeout = makeDnsQueryEvent(PROTO_UDP, NS_R_TIMEOUT, 250ms);
 
-    EXPECT_TRUE(mDnsStats.setAddrs(servers, PROTO_UDP));
+    EXPECT_TRUE(mDnsStats.setAddrs(kCleartextUdpStatsKey, servers));
 
     // Add a record to 127.0.0.1.
-    EXPECT_TRUE(mDnsStats.addStats(servers[0], recordNoError));
+    EXPECT_TRUE(mDnsStats.addStats(kCleartextUdpStatsKey, servers[0], recordNoError));
 
     // Add four records to 127.0.0.2.
-    EXPECT_TRUE(mDnsStats.addStats(servers[1], recordNoError));
-    EXPECT_TRUE(mDnsStats.addStats(servers[1], recordNoError));
-    EXPECT_TRUE(mDnsStats.addStats(servers[1], recordTimeout));
-    EXPECT_TRUE(mDnsStats.addStats(servers[1], recordTimeout));
+    EXPECT_TRUE(mDnsStats.addStats(kCleartextUdpStatsKey, servers[1], recordNoError));
+    EXPECT_TRUE(mDnsStats.addStats(kCleartextUdpStatsKey, servers[1], recordNoError));
+    EXPECT_TRUE(mDnsStats.addStats(kCleartextUdpStatsKey, servers[1], recordTimeout));
+    EXPECT_TRUE(mDnsStats.addStats(kCleartextUdpStatsKey, servers[1], recordTimeout));
 
     std::vector<StatsData> expectedStats = {
             makeStatsData(servers[0], 1, 10ms, {{NS_R_NO_ERROR, 1}}),
             makeStatsData(servers[1], 4, 520ms, {{NS_R_NO_ERROR, 2}, {NS_R_TIMEOUT, 2}}),
     };
-    EXPECT_THAT(mDnsStats.getStats(PROTO_UDP), UnorderedElementsAreArray(expectedStats));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_UDP, expectedStats, 106ms));
-    verifyDumpOutput({}, expectedStats, {}, {}, {});
+    EXPECT_THAT(mDnsStats.getStats(kCleartextUdpStatsKey),
+                UnorderedElementsAreArray(expectedStats));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextUdpStatsKey, expectedStats, 106ms));
+    verifyDumpOutput({{kCleartextUdpStatsKey, expectedStats}});
 
     // Update the server list, the stats of 127.0.0.2 will remain.
     servers = {
@@ -361,26 +385,28 @@ TEST_F(DnsStatsTest, StatsRemainsInExistentServer) {
             IPSockAddr::toIPSockAddr("127.0.0.3", 53),
             IPSockAddr::toIPSockAddr("127.0.0.4", 53),
     };
-    EXPECT_TRUE(mDnsStats.setAddrs(servers, PROTO_UDP));
+    EXPECT_TRUE(mDnsStats.setAddrs(kCleartextUdpStatsKey, servers));
     expectedStats = {
             makeStatsData(servers[0], 4, 520ms, {{NS_R_NO_ERROR, 2}, {NS_R_TIMEOUT, 2}}),
             makeStatsData(servers[1], 0, 0ms, {}),
             makeStatsData(servers[2], 0, 0ms, {}),
     };
-    EXPECT_THAT(mDnsStats.getStats(PROTO_UDP), UnorderedElementsAreArray(expectedStats));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_UDP, expectedStats, 130ms));
-    verifyDumpOutput({}, expectedStats, {}, {}, {});
+    EXPECT_THAT(mDnsStats.getStats(kCleartextUdpStatsKey),
+                UnorderedElementsAreArray(expectedStats));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextUdpStatsKey, expectedStats, 130ms));
+    verifyDumpOutput({{kCleartextUdpStatsKey, expectedStats}});
 
     // Let's add a record to 127.0.0.2 again.
-    EXPECT_TRUE(mDnsStats.addStats(servers[0], recordNoError));
+    EXPECT_TRUE(mDnsStats.addStats(kCleartextUdpStatsKey, servers[0], recordNoError));
     expectedStats = {
             makeStatsData(servers[0], 5, 530ms, {{NS_R_NO_ERROR, 3}, {NS_R_TIMEOUT, 2}}),
             makeStatsData(servers[1], 0, 0ms, {}),
             makeStatsData(servers[2], 0, 0ms, {}),
     };
-    EXPECT_THAT(mDnsStats.getStats(PROTO_UDP), UnorderedElementsAreArray(expectedStats));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_UDP, expectedStats, 106ms));
-    verifyDumpOutput({}, expectedStats, {}, {}, {});
+    EXPECT_THAT(mDnsStats.getStats(kCleartextUdpStatsKey),
+                UnorderedElementsAreArray(expectedStats));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextUdpStatsKey, expectedStats, 106ms));
+    verifyDumpOutput({{kCleartextUdpStatsKey, expectedStats}});
 }
 
 TEST_F(DnsStatsTest, AddStatsRecords_100000) {
@@ -409,10 +435,10 @@ TEST_F(DnsStatsTest, AddStatsRecords_100000) {
             NS_R_INTERNAL_ERROR,  // INTERNAL_ERROR
     };
 
-    EXPECT_TRUE(mDnsStats.setAddrs(servers, PROTO_TCP));
-    EXPECT_TRUE(mDnsStats.setAddrs(servers, PROTO_UDP));
-    EXPECT_TRUE(mDnsStats.setAddrs(servers, PROTO_DOT));
-    EXPECT_TRUE(mDnsStats.setAddrs(mdnsaddrs, PROTO_MDNS));
+    EXPECT_TRUE(mDnsStats.setAddrs(kCleartextTcpStatsKey, servers));
+    EXPECT_TRUE(mDnsStats.setAddrs(kCleartextUdpStatsKey, servers));
+    EXPECT_TRUE(mDnsStats.setAddrs(kDotStatsKey, servers));
+    EXPECT_TRUE(mDnsStats.setAddrs(kCleartextMdnsStatsKey, mdnsaddrs));
 
     for (size_t i = 0; i < operations; i++) {
         const NsRcode rcode = static_cast<NsRcode>(rcodes[i % rcodeNum]);
@@ -421,14 +447,14 @@ TEST_F(DnsStatsTest, AddStatsRecords_100000) {
         const auto eventDot = makeDnsQueryEvent(PROTO_DOT, rcode, milliseconds(i));
         for (const auto& server : servers) {
             SCOPED_TRACE(server.toString() + "-" + std::to_string(i));
-            ASSERT_TRUE(mDnsStats.addStats(server, eventTcp));
-            ASSERT_TRUE(mDnsStats.addStats(server, eventUdp));
-            ASSERT_TRUE(mDnsStats.addStats(server, eventDot));
+            ASSERT_TRUE(mDnsStats.addStats(kCleartextTcpStatsKey, server, eventTcp));
+            ASSERT_TRUE(mDnsStats.addStats(kCleartextUdpStatsKey, server, eventUdp));
+            ASSERT_TRUE(mDnsStats.addStats(kDotStatsKey, server, eventDot));
         }
         const auto eventMdns = makeDnsQueryEvent(PROTO_MDNS, rcode, milliseconds(i));
         for (const auto& mdnsaddr : mdnsaddrs) {
             SCOPED_TRACE(mdnsaddr.toString() + "-" + std::to_string(i));
-            ASSERT_TRUE(mDnsStats.addStats(mdnsaddr, eventMdns));
+            ASSERT_TRUE(mDnsStats.addStats(kCleartextMdnsStatsKey, mdnsaddr, eventMdns));
         }
     }
 
@@ -450,11 +476,14 @@ TEST_F(DnsStatsTest, AddStatsRecords_100000) {
             makeStatsData(mdnsaddrs[1], logSize, logSize * 99935500us, expectedRcodeCounts),
             makeStatsData(mdnsaddrs[0], logSize, logSize * 99935500us, expectedRcodeCounts),
     };
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_TCP, expectedStats, 99935500us));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_UDP, expectedStats, 99935500us));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_DOT, expectedStats, 99935500us));
-    EXPECT_NO_FAILURE(verifyDnsStatsContent(PROTO_MDNS, expectedMdnsStats, 99935500us));
-    verifyDumpOutput(expectedStats, expectedStats, expectedStats, expectedMdnsStats, {});
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextTcpStatsKey, expectedStats, 99935500us));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextUdpStatsKey, expectedStats, 99935500us));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kDotStatsKey, expectedStats, 99935500us));
+    EXPECT_NO_FAILURE(verifyDnsStatsContent(kCleartextMdnsStatsKey, expectedMdnsStats, 99935500us));
+    verifyDumpOutput({{kCleartextTcpStatsKey, expectedStats},
+                      {kCleartextUdpStatsKey, expectedStats},
+                      {kDotStatsKey, expectedStats},
+                      {kCleartextMdnsStatsKey, expectedMdnsStats}});
 }
 
 TEST_F(DnsStatsTest, GetServers_SortingByLatency) {
@@ -463,39 +492,47 @@ TEST_F(DnsStatsTest, GetServers_SortingByLatency) {
     const IPSockAddr server3 = IPSockAddr::toIPSockAddr("2001:db8:cafe:d00d::1", 53);
     const IPSockAddr server4 = IPSockAddr::toIPSockAddr("2001:db8:cafe:d00d::2", 53);
 
+    const StatsKey keyUdp = kCleartextUdpStatsKey;
+    const StatsKey keyDot = kDotStatsKey;
+
     // Return empty list before setup.
-    EXPECT_THAT(mDnsStats.getSortedServers(PROTO_UDP), IsEmpty());
+    EXPECT_THAT(mDnsStats.getSortedServers(keyUdp), IsEmpty());
 
     // Before there's any stats, the list of the sorted servers is the same as the setup's one.
-    EXPECT_TRUE(mDnsStats.setAddrs({server1, server2, server3, server4}, PROTO_UDP));
-    EXPECT_TRUE(mDnsStats.setAddrs({server1, server2, server3, server4}, PROTO_DOT));
-    EXPECT_THAT(mDnsStats.getSortedServers(PROTO_UDP),
+    EXPECT_TRUE(mDnsStats.setAddrs(keyUdp, {server1, server2, server3, server4}));
+    EXPECT_TRUE(mDnsStats.setAddrs(keyDot, {server1, server2, server3, server4}));
+    EXPECT_THAT(mDnsStats.getSortedServers(keyUdp),
                 testing::ElementsAreArray({server1, server2, server3, server4}));
 
     // Add a record to server1. The qualities of the other servers increase.
-    EXPECT_TRUE(mDnsStats.addStats(server1, makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 10ms)));
-    EXPECT_THAT(mDnsStats.getSortedServers(PROTO_UDP),
+    EXPECT_TRUE(
+            mDnsStats.addStats(keyUdp, server1, makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 10ms)));
+    EXPECT_THAT(mDnsStats.getSortedServers(keyUdp),
                 testing::ElementsAreArray({server2, server3, server4, server1}));
 
     // Add a record, with less repose time than server1, to server3.
-    EXPECT_TRUE(mDnsStats.addStats(server3, makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 5ms)));
-    EXPECT_THAT(mDnsStats.getSortedServers(PROTO_UDP),
+    EXPECT_TRUE(
+            mDnsStats.addStats(keyUdp, server3, makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 5ms)));
+    EXPECT_THAT(mDnsStats.getSortedServers(keyUdp),
                 testing::ElementsAreArray({server2, server4, server3, server1}));
 
     // Even though server2 has zero response time, select server4 as the first server because it
     // doesn't have stats yet.
-    EXPECT_TRUE(mDnsStats.addStats(server2, makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 0ms)));
-    EXPECT_THAT(mDnsStats.getSortedServers(PROTO_UDP),
+    EXPECT_TRUE(
+            mDnsStats.addStats(keyUdp, server2, makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 0ms)));
+    EXPECT_THAT(mDnsStats.getSortedServers(keyUdp),
                 testing::ElementsAreArray({server4, server2, server3, server1}));
 
     // Updating DoT record to server4 changes nothing.
-    EXPECT_TRUE(mDnsStats.addStats(server4, makeDnsQueryEvent(PROTO_DOT, NS_R_NO_ERROR, 10ms)));
-    EXPECT_THAT(mDnsStats.getSortedServers(PROTO_UDP),
+    EXPECT_TRUE(
+            mDnsStats.addStats(keyDot, server4, makeDnsQueryEvent(PROTO_DOT, NS_R_NO_ERROR, 10ms)));
+    EXPECT_THAT(mDnsStats.getSortedServers(keyUdp),
                 testing::ElementsAreArray({server4, server2, server3, server1}));
 
     // Add a record, with a very large value of respose time, to server4.
-    EXPECT_TRUE(mDnsStats.addStats(server4, makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 500000ms)));
-    EXPECT_THAT(mDnsStats.getSortedServers(PROTO_UDP),
+    EXPECT_TRUE(mDnsStats.addStats(keyUdp, server4,
+                                   makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 500000ms)));
+    EXPECT_THAT(mDnsStats.getSortedServers(keyUdp),
                 testing::ElementsAreArray({server2, server3, server1, server4}));
 
     // Add some internal_error records with permission error to server2.
@@ -504,21 +541,20 @@ TEST_F(DnsStatsTest, GetServers_SortingByLatency) {
     auto recordFromNetworkRestricted = makeDnsQueryEvent(PROTO_UDP, NS_R_INTERNAL_ERROR, 1ms);
     recordFromNetworkRestricted.set_linux_errno(static_cast<LinuxErrno>(EPERM));
     for (int i = 0; i < 3; i++) {
-        EXPECT_TRUE(mDnsStats.addStats(server2, recordFromNetworkRestricted));
+        EXPECT_TRUE(mDnsStats.addStats(keyUdp, server2, recordFromNetworkRestricted));
     }
-    EXPECT_THAT(mDnsStats.getSortedServers(PROTO_UDP),
+    EXPECT_THAT(mDnsStats.getSortedServers(keyUdp),
                 testing::ElementsAreArray({server2, server3, server1, server4}));
 
     // The list of the DNS servers changed.
-    EXPECT_TRUE(mDnsStats.setAddrs({server2, server4}, PROTO_UDP));
-    EXPECT_THAT(mDnsStats.getSortedServers(PROTO_UDP),
-                testing::ElementsAreArray({server2, server4}));
+    EXPECT_TRUE(mDnsStats.setAddrs(keyUdp, {server2, server4}));
+    EXPECT_THAT(mDnsStats.getSortedServers(keyUdp), testing::ElementsAreArray({server2, server4}));
 
     // It fails to add records to an non-existing server, and nothing is changed in getting
     // the sorted servers.
-    EXPECT_FALSE(mDnsStats.addStats(server1, makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 10ms)));
-    EXPECT_THAT(mDnsStats.getSortedServers(PROTO_UDP),
-                testing::ElementsAreArray({server2, server4}));
+    EXPECT_FALSE(
+            mDnsStats.addStats(keyUdp, server1, makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 10ms)));
+    EXPECT_THAT(mDnsStats.getSortedServers(keyUdp), testing::ElementsAreArray({server2, server4}));
 }
 
 TEST_F(DnsStatsTest, GetServers_DeprioritizingBadServers) {
@@ -527,35 +563,37 @@ TEST_F(DnsStatsTest, GetServers_DeprioritizingBadServers) {
     const IPSockAddr server3 = IPSockAddr::toIPSockAddr("127.0.0.3", 53);
     const IPSockAddr server4 = IPSockAddr::toIPSockAddr("127.0.0.4", 53);
 
-    EXPECT_TRUE(mDnsStats.setAddrs({server1, server2, server3, server4}, PROTO_UDP));
+    const StatsKey keyUdp = kCleartextUdpStatsKey;
+
+    EXPECT_TRUE(mDnsStats.setAddrs(keyUdp, {server1, server2, server3, server4}));
 
     int server1Counts = 0;
     int server2Counts = 0;
     for (int i = 0; i < 5000; i++) {
-        const auto servers = mDnsStats.getSortedServers(PROTO_UDP);
+        const auto servers = mDnsStats.getSortedServers(keyUdp);
         EXPECT_EQ(servers.size(), 4U);
         if (servers[0] == server1) {
             // server1 is relatively slowly responsive.
-            EXPECT_TRUE(mDnsStats.addStats(servers[0],
+            EXPECT_TRUE(mDnsStats.addStats(keyUdp, servers[0],
                                            makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 200ms)));
             server1Counts++;
         } else if (servers[0] == server2) {
             // server2 is relatively quickly responsive.
-            EXPECT_TRUE(mDnsStats.addStats(servers[0],
+            EXPECT_TRUE(mDnsStats.addStats(keyUdp, servers[0],
                                            makeDnsQueryEvent(PROTO_UDP, NS_R_NO_ERROR, 100ms)));
             server2Counts++;
         } else if (servers[0] == server3) {
             // server3 always times out.
-            EXPECT_TRUE(mDnsStats.addStats(servers[0],
+            EXPECT_TRUE(mDnsStats.addStats(keyUdp, servers[0],
                                            makeDnsQueryEvent(PROTO_UDP, NS_R_TIMEOUT, 1000ms)));
         } else if (servers[0] == server4) {
             // server4 is unusable.
-            EXPECT_TRUE(mDnsStats.addStats(servers[0],
+            EXPECT_TRUE(mDnsStats.addStats(keyUdp, servers[0],
                                            makeDnsQueryEvent(PROTO_UDP, NS_R_INTERNAL_ERROR, 1ms)));
         }
     }
 
-    const std::vector<StatsData> allStatsData = mDnsStats.getStats(PROTO_UDP);
+    const std::vector<StatsData> allStatsData = mDnsStats.getStats(keyUdp);
     for (const auto& data : allStatsData) {
         EXPECT_EQ(data.rcodeCounts.size(), 1U);
         if (data.sockAddr == server1 || data.sockAddr == server2) {
@@ -572,6 +610,46 @@ TEST_F(DnsStatsTest, GetServers_DeprioritizingBadServers) {
             EXPECT_LT(it->second, 10);
         }
     }
+}
+
+TEST_F(DnsStatsTest, StatsKeyPartitioning) {
+    DnsStats localStats;
+
+    const auto server1 = IPSockAddr::toIPSockAddr("1.1.1.1", 53);
+    const auto server2 = IPSockAddr::toIPSockAddr("8.8.8.8", 53);
+
+    // DoT Config has server1.
+    EXPECT_TRUE(localStats.setAddrs(kDotStatsKey, {server1}));
+    // DoH Config has server2.
+    EXPECT_TRUE(localStats.setAddrs(kDohStatsKey, {server2}));
+
+    const auto recordDot = makeDnsQueryEvent(PROTO_DOT, NS_R_NO_ERROR, 10ms);
+    const auto recordDoh = makeDnsQueryEvent(PROTO_DOH, NS_R_NO_ERROR, 10ms);
+
+    // Add stats to DoT Config for server1 -> success.
+    EXPECT_TRUE(localStats.addStats(kDotStatsKey, server1, recordDot));
+    // Add stats to DoH Config for server1 -> fails because server1 is not configured in DoH Config.
+    EXPECT_FALSE(localStats.addStats(kDohStatsKey, server1, recordDoh));
+
+    // Add stats to DoH Config for server2 -> success.
+    EXPECT_TRUE(localStats.addStats(kDohStatsKey, server2, recordDoh));
+    // Add stats to DoT Config for server2 -> fails because server2 is not configured in DoT Config.
+    EXPECT_FALSE(localStats.addStats(kDotStatsKey, server2, recordDot));
+
+    // Verify stats are separate.
+    auto stats1 = localStats.getStats(kDotStatsKey);
+    ASSERT_EQ(stats1.size(), 1U);
+    EXPECT_EQ(stats1[0].sockAddr, server1);
+    EXPECT_EQ(stats1[0].total, 1);
+
+    auto stats2 = localStats.getStats(kDohStatsKey);
+    ASSERT_EQ(stats2.size(), 1U);
+    EXPECT_EQ(stats2[0].sockAddr, server2);
+    EXPECT_EQ(stats2[0].total, 1);
+
+    // Clear DoT Config.
+    localStats.removeAddrs(kDotStatsKey);
+    EXPECT_TRUE(localStats.getStats(kDotStatsKey).empty());
 }
 
 }  // namespace android::net
