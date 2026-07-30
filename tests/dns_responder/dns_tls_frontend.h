@@ -62,6 +62,9 @@ class DnsTlsFrontend {
 
     void set_chain_length(int length) { chain_length_ = length; }
     void setHangOnHandshakeForTesting(bool hangOnHandshake) { hangOnHandshake_ = hangOnHandshake; }
+    void setSendPartialResponseForTesting(bool sendPartialResponse) {
+        sendPartialResponse_ = sendPartialResponse;
+    }
 
     // Set DnsTlsFrontend to not reply any response until there are |delay| responses or timeout.
     void setDelayQueries(int delay) { delayQueries_ = delay; }
@@ -101,6 +104,7 @@ class DnsTlsFrontend {
     std::mutex update_mutex_;
     int chain_length_ = 1;
     std::atomic<bool> hangOnHandshake_ = false;
+    std::atomic<bool> sendPartialResponse_ = false;
     std::atomic<int> delayQueries_ = 1;
     std::atomic<int> delayQueriesTimeout_ = 1;
     std::atomic<bool> passiveClose_ = false;

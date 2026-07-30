@@ -55,14 +55,20 @@ namespace {
 
 constexpr const char kCaCertDir[] = "/system/etc/security/cacerts";
 
-int waitForReading(int fd, int timeoutMs = -1) {
-    pollfd fds = {.fd = fd, .events = POLLIN};
-    return TEMP_FAILURE_RETRY(poll(&fds, 1, timeoutMs));
-}
-
-int waitForWriting(int fd, int timeoutMs = -1) {
-    pollfd fds = {.fd = fd, .events = POLLOUT};
-    return TEMP_FAILURE_RETRY(poll(&fds, 1, timeoutMs));
+int waitForEvent(int fd, int shutdownFd, short events, int timeoutMs = -1) {
+    pollfd fds[2] = {
+            {.fd = fd, .events = events},
+            {.fd = shutdownFd, .events = POLLIN},
+    };
+    const int ret = TEMP_FAILURE_RETRY(poll(fds, std::size(fds), timeoutMs));
+    if (ret <= 0) {
+        return ret;
+    }
+    if (fds[1].revents != 0) {
+        errno = ECANCELED;
+        return -1;
+    }
+    return ret;
 }
 
 }  // namespace
@@ -104,9 +110,9 @@ Status DnsTlsSocket::tcpConnect() {
     // Send 5 keepalives, 3 seconds apart, after 15 seconds of inactivity.
     enableTcpKeepAlives(mSslFd.get(), 15U, 5U, 3U).ignoreError();
 
-    if (connect(mSslFd.get(), reinterpret_cast<const struct sockaddr *>(&mServer.ss),
+    if (connect(mSslFd.get(), reinterpret_cast<const struct sockaddr*>(&mServer.ss),
                 sizeof(mServer.ss)) != 0 &&
-            errno != EINPROGRESS) {
+        errno != EINPROGRESS) {
         const int err = errno;
         PLOG(WARNING) << "Socket failed to connect, errno=" << err;
         mSslFd.reset();
@@ -279,7 +285,8 @@ bssl::UniquePtr<SSL> DnsTlsSocket::sslConnect(int fd) {
                 // SSL_ERROR_WANT_READ is returned because the application data has been sent during
                 // the TCP connection handshake, the device is waiting for the SSL handshake reply
                 // from the server.
-                if (int err = waitForReading(fd, mConnectTimeoutMs); err <= 0) {
+                if (int err = waitForEvent(fd, mShutdownEvent.get(), POLLIN, mConnectTimeoutMs);
+                    err <= 0) {
                     PLOG(WARNING) << "SSL_connect read error " << err << ", mark 0x" << std::hex
                                   << mMark;
                     return nullptr;
@@ -288,7 +295,8 @@ bssl::UniquePtr<SSL> DnsTlsSocket::sslConnect(int fd) {
             case SSL_ERROR_WANT_WRITE:
                 // If no application data is sent during the TCP connection handshake, the
                 // device is waiting for the connection established to perform SSL handshake.
-                if (int err = waitForWriting(fd, mConnectTimeoutMs); err <= 0) {
+                if (int err = waitForEvent(fd, mShutdownEvent.get(), POLLOUT, mConnectTimeoutMs);
+                    err <= 0) {
                     PLOG(WARNING) << "SSL_connect write error " << err << ", mark 0x" << std::hex
                                   << mMark;
                     return nullptr;
@@ -377,7 +385,8 @@ bool DnsTlsSocket::sslWrite(const Slice buffer) {
             const int ssl_err = SSL_get_error(mSsl.get(), ret);
             switch (ssl_err) {
                 case SSL_ERROR_WANT_WRITE:
-                    if (int err = waitForWriting(mSslFd.get()); err <= 0) {
+                    if (int err = waitForEvent(mSslFd.get(), mShutdownEvent.get(), POLLOUT);
+                        err <= 0) {
                         PLOG(WARNING) << "Poll failed in sslWrite, error " << err;
                         return false;
                     }
@@ -421,7 +430,7 @@ void DnsTlsSocket::loop() {
 
     while (true) {
         // poll() ignores negative fds
-        struct pollfd fds[2] = { { .fd = -1 }, { .fd = -1 } };
+        struct pollfd fds[2] = {{.fd = -1}, {.fd = -1}};
         enum { SSLFD = 0, EVENTFD = 1 };
 
         // Always listen for a response from server.
@@ -592,7 +601,7 @@ int DnsTlsSocket::sslRead(const Slice buffer, bool wait) {
         if (ret < 0) {
             const int ssl_err = SSL_get_error(mSsl.get(), ret);
             if (wait && ssl_err == SSL_ERROR_WANT_READ) {
-                if (int err = waitForReading(mSslFd.get()); err <= 0) {
+                if (int err = waitForEvent(mSslFd.get(), mShutdownEvent.get(), POLLIN); err <= 0) {
                     PLOG(WARNING) << "Poll failed in sslRead, error " << err;
                     return SSL_ERROR_SYSCALL;
                 }
