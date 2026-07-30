@@ -24,4 +24,9 @@ rust_ffi_static {
         "libbase64_rust",
     ],
     prefer_rlib: true,
+    sanitize: {
+        // Rust libraries statically linked into C++ fuzzers must set fuzzer: false to avoid
+        // duplicate libFuzzer entrypoints and conflicting sanitizer runtime symbol definitions.
+        fuzzer: false,
+    },
 }

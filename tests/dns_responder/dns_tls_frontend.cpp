@@ -249,6 +249,19 @@ again:
             }
             qbytes += ret;
         }
+
+        if (sendPartialResponse_) {
+            LOG(DEBUG) << "TEST ONLY: sending partial response (length header only)";
+            uint8_t partialHeader[2] = {0x00, 0x64};
+            SSL_write(ssl, partialHeader, 2);
+            ++queries_;
+            // Block handler_thread_ indefinitely to simulate a stalled connection. During test
+            // teardown, stopServer() closes this file descriptor, causing this poll to unblock with
+            // POLLHUP or POLLIN.
+            poll(&fds, 1, -1);
+            return;
+        }
+
         int sent = send(backend_socket_.get(), query, qlen, 0);
         if (sent != qlen) {
             LOG(INFO) << "Failed to send query";

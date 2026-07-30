@@ -41,7 +41,7 @@ import android.net.resolv.unstable.ResolverParamsParcel;
 interface IDnsResolverUnstable {
     boolean isAlive();
 
-    void initialize(in IDnsResolverUnstableCallback callback);
+    void initialize(in IDnsResolverUnstableCallback callback, String dohLibName);
 
     /**
      * Sets DNS forwarding from a downstream interface with the specified parameters. Repeated calls

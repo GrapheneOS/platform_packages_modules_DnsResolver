@@ -72,12 +72,21 @@ bool haveIpv6() {
 
 }  // namespace
 
-class DoHFFITest : public NetNativeTestBase {
+class DoHFFITest : public NetNativeTestBase, public testing::WithParamInterface<bool> {
   public:
-    static void SetUpTestSuite() { doh_init_logger(DOH_LOG_LEVEL_TRACE); }
+    void SetUp() override {
+        loadDohLib(GetParam() ? "libresolvrs_doh_ffi_q24_for_doh_ffi_test.so"
+                              : "libresolvrs_doh_ffi_for_doh_ffi_test.so");
+        doh_init_logger(DOH_LOG_LEVEL_TRACE);
+    }
 };
 
-TEST_F(DoHFFITest, SmokeTest) {
+INSTANTIATE_TEST_SUITE_P(DoHFFITest, DoHFFITest, testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                             return info.param ? "Quiche_0_24" : "Quiche_0_17";
+                         });
+
+TEST_P(DoHFFITest, SmokeTest) {
     getNetworkForDns(&dnsNetId);
     ASSERT_GE(dnsNetId, MINIMAL_NET_ID) << "No available networks";
     LOG(INFO) << "dnsNetId: " << dnsNetId;

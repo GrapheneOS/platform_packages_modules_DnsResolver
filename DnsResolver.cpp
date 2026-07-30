@@ -37,10 +37,9 @@
 // back (in an api check protected if statement within)
 bool resolv_init(const ResolverNetdCallbacks* callbacks) {
     android::base::InitLogging(/*argv=*/nullptr);
+    android::base::SetMinimumLogSeverity(isDebuggable() ? android::base::INFO
+                                                        : android::base::WARNING);
     LOG(INFO) << __func__ << ": Initializing resolver";
-    const bool isDebug = isDebuggable();
-    resolv_set_log_severity(isDebug ? android::base::INFO : android::base::WARNING);
-    doh_init_logger(isDebug ? DOH_LOG_LEVEL_INFO : DOH_LOG_LEVEL_WARN);
     android::net::gResNetdCallbacks = *callbacks;
     android::net::gDnsResolv = android::net::DnsResolver::getInstance();
     return android::net::gDnsResolv->start();
@@ -53,10 +52,8 @@ namespace {
 
 bool verifyCallbacks() {
     // simple as everything must exist on R+ and we only support S+
-    return gResNetdCallbacks.check_calling_permission &&
-           gResNetdCallbacks.get_network_context &&
-           gResNetdCallbacks.log &&
-           gResNetdCallbacks.tagSocket &&
+    return gResNetdCallbacks.check_calling_permission && gResNetdCallbacks.get_network_context &&
+           gResNetdCallbacks.log && gResNetdCallbacks.tagSocket &&
            gResNetdCallbacks.evaluate_domain_name;
 }
 
@@ -77,7 +74,6 @@ DnsResolver::DnsResolver() {
     auto& dnsTlsDispatcher = DnsTlsDispatcher::getInstance();
     auto& privateDnsConfiguration = PrivateDnsConfiguration::getInstance();
     privateDnsConfiguration.setObserver(&dnsTlsDispatcher);
-    privateDnsConfiguration.initDoh();
 }
 
 bool DnsResolver::start() {

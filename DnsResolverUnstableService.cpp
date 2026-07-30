@@ -22,13 +22,17 @@
 #include <private/android_filesystem_config.h>
 
 #include "DnsResolver.h"
+#include "PrivateDnsConfiguration.h"
 #include "binder_util.h"
+#include "doh.h"
+#include "res_debug.h"
 #include "util.h"
 
 namespace android {
 namespace net {
 
 using aidl::android::net::resolv::unstable::DnsForwardingParamsParcel;
+using aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback;
 using aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel;
 using aidl::android::net::resolv::unstable::QueryParamsParcel;
 using aidl::android::net::resolv::unstable::ResolverParamsParcel;
@@ -58,12 +62,16 @@ DnsResolverUnstableService& DnsResolverUnstableService::getInstance() {
 }
 
 ScopedAStatus DnsResolverUnstableService::initialize(
-        const std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback>&
-                callback) {
+        const std::shared_ptr<IDnsResolverUnstableCallback>& callback,
+        const std::string& dohLibName) {
     ENFORCE_SYSTEM();
     if (callback.get() == nullptr) {
         return ScopedAStatus::fromExceptionCode(EX_NULL_POINTER);
     }
+    if (dohLibName != "libresolvrs_doh_ffi.so" && dohLibName != "libresolvrs_doh_ffi_q24.so") {
+        return ScopedAStatus::fromExceptionCodeWithMessage(EX_SECURITY, "Invalid DoH library name");
+    }
+
     std::lock_guard guard(mInitializeMutex);
     if (mInitialized) {
         return ScopedAStatus::fromExceptionCodeWithMessage(
@@ -71,6 +79,11 @@ ScopedAStatus DnsResolverUnstableService::initialize(
     }
     mInitialized = true;
     mCallback = callback;
+
+    ::loadDohLib(dohLibName.c_str());
+    doh_init_logger(isDebuggable() ? DOH_LOG_LEVEL_INFO : DOH_LOG_LEVEL_WARN);
+    PrivateDnsConfiguration::getInstance().initDoh();
+
     return ScopedAStatus::ok();
 }
 

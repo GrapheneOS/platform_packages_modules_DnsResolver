@@ -27,16 +27,17 @@
 #include <netdutils/NetNativeTestBase.h>
 
 #include "PrivateDnsConfiguration.h"
+#include "doh.h"
 #include "getaddrinfo.h"
 #include "gethnamaddr.h"
 #include "golddata.pb.h"
 #include "resolv_cache.h"
 #include "resolv_test_utils.h"
-#include "tests/resolv_test_callbacks.h"
 #include "tests/dns_responder/dns_responder.h"
 #include "tests/dns_responder/dns_responder_client_ndk.h"
 #include "tests/dns_responder/dns_tls_certificate.h"
 #include "tests/dns_responder/dns_tls_frontend.h"
+#include "tests/resolv_test_callbacks.h"
 
 namespace android::net {
 
@@ -80,6 +81,9 @@ class TestBase : public NetNativeTestBase {
 
     void SetUp() override {
         resetDnsResolverCallbacks();
+        // Some tests in this file depend on the DoH library being available, but do not test the
+        // library in itself. As such, we can skip testing with the new quiche version.
+        loadDohLib("libresolvrs_doh_ffi_for_resolv_gold_test.so");
         // Create cache for test
         resolv_create_cache_for_net(TEST_NETID);
     }

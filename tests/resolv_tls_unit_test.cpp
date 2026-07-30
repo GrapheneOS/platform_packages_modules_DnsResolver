@@ -1142,5 +1142,28 @@ TEST_F(DnsTlsSocketTest, ShutdownSignal) {
     triggerShutdown("Shutdown handshake w/ query requests");
 }
 
+TEST_F(DnsTlsSocketTest, ShutdownSignalDuringRead) {
+    tls.setSendPartialResponseForTesting(true);
+    ASSERT_TRUE(tls.startServer());
+
+    MockDnsTlsSocketObserver observer;
+    auto socket = makeDnsTlsSocket(&observer);
+
+    EXPECT_TRUE(socket->initialize());
+    EXPECT_TRUE(socket->startHandshake());
+
+    // Send a query. Server sends 2-byte length header and stalls.
+    EXPECT_TRUE(socket->query(1, makeSlice(QUERY)));
+    EXPECT_TRUE(tls.waitForQueries(1));
+
+    auto before = std::chrono::steady_clock::now();
+    EXPECT_CALL(observer, onClosed);
+    socket.reset();
+    auto after = std::chrono::steady_clock::now();
+    auto delay = after - before;
+    LOG(INFO) << "Shutdown took " << delay / std::chrono::nanoseconds{1} << "ns";
+    EXPECT_LT(delay, std::chrono::seconds{1});
+}
+
 } // end of namespace net
 } // end of namespace android
