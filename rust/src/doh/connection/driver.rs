@@ -126,6 +126,8 @@ impl Stream {
 }
 
 const MAX_UDP_PACKET_SIZE: usize = 65536;
+/// Maximum decoded field section size (in bytes) accepted for HTTP/3 headers.
+const MAX_FIELD_SECTION_SIZE: u64 = 65536;
 
 struct Driver {
     request_rx: mpsc::Receiver<Request>,
@@ -267,7 +269,8 @@ impl Driver {
             self.handshake_info.recv_bytes = self.quiche_conn.stats().recv_bytes;
             self.handshake_info.quic_version = quiche::PROTOCOL_VERSION;
             log_handshake_event_stats(HandshakeResult::Success, self.handshake_info);
-            let h3_config = h3::Config::new()?;
+            let mut h3_config = h3::Config::new()?;
+            h3_config.set_max_field_section_size(MAX_FIELD_SECTION_SIZE);
             let h3_conn = h3::Connection::with_transport(&mut self.quiche_conn, &h3_config)?;
             self = H3Driver::new(self, h3_conn).drive().await?;
             let _ = self.status_tx.send(Status::QUIC);
