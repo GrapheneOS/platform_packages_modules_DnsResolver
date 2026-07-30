@@ -314,59 +314,6 @@ bssl::UniquePtr<SSL> DnsTlsSocket::sslConnect(int fd) {
     return ssl;
 }
 
-bssl::UniquePtr<SSL> DnsTlsSocket::sslConnectV2(int fd) {
-    bssl::UniquePtr<SSL> ssl;
-    if (ssl = prepareForSslConnect(fd); !ssl) {
-        return nullptr;
-    }
-
-    for (;;) {
-        LOG(DEBUG) << " Calling SSL_connect with mark 0x" << std::hex << mMark;
-        int ret = SSL_connect(ssl.get());
-        LOG(INFO) << " SSL_connect returned " << ret << " with mark 0x" << std::hex << mMark;
-        if (ret == 1) break;  // SSL handshake complete;
-
-        enum { SSLFD = 0, EVENTFD = 1 };
-        pollfd fds[2] = {
-                {.fd = mSslFd.get(), .events = 0},
-                {.fd = mShutdownEvent.get(), .events = POLLIN},
-        };
-
-        const int ssl_err = SSL_get_error(ssl.get(), ret);
-        switch (ssl_err) {
-            case SSL_ERROR_WANT_READ:
-                fds[SSLFD].events = POLLIN;
-                break;
-            case SSL_ERROR_WANT_WRITE:
-                fds[SSLFD].events = POLLOUT;
-                break;
-            default:
-                PLOG(WARNING) << "SSL_connect ssl error =" << ssl_err << ", mark 0x" << std::hex
-                              << mMark;
-                return nullptr;
-        }
-
-        int n = TEMP_FAILURE_RETRY(poll(fds, std::size(fds), mConnectTimeoutMs));
-        if (n <= 0) {
-            PLOG(WARNING) << ((n == 0) ? "handshake timeout" : "Poll failed");
-            return nullptr;
-        }
-
-        if (fds[EVENTFD].revents & (POLLIN | POLLERR)) {
-            LOG(WARNING) << "Got shutdown request during handshake";
-            return nullptr;
-        }
-        if (fds[SSLFD].revents & POLLERR) {
-            LOG(WARNING) << "Got POLLERR on SSLFD during handshake";
-            return nullptr;
-        }
-    }
-
-    LOG(DEBUG) << mMark << " handshake complete";
-
-    return ssl;
-}
-
 void DnsTlsSocket::sslDisconnect() {
     if (mSsl) {
         SSL_shutdown(mSsl.get());
@@ -417,7 +364,7 @@ void DnsTlsSocket::loop() {
             transitionState(State::CONNECTING, State::WAIT_FOR_DELETE);
             return;
         }
-        if (mSsl = sslConnectV2(mSslFd.get()); !mSsl) {
+        if (mSsl = sslConnect(mSslFd.get()); !mSsl) {
             LOG(WARNING) << "TLS Handshake failed";
             mObserver->onClosed();
             transitionState(State::CONNECTING, State::WAIT_FOR_DELETE);

@@ -116,13 +116,8 @@ class DnsTlsSocket : public IDnsTlsSocket {
 
     bssl::UniquePtr<SSL> prepareForSslConnect(int fd) REQUIRES(mLock);
 
-    // Connect an SSL session on the provided socket.  If connection fails, closing the
-    // socket remains the caller's responsibility.
+    // Connect an SSL session on the provided socket. Handshake is interruptible.
     bssl::UniquePtr<SSL> sslConnect(int fd) REQUIRES(mLock);
-
-    // Connect an SSL session on the provided socket. This is an interruptible version
-    // which allows to terminate connection handshake any time.
-    bssl::UniquePtr<SSL> sslConnectV2(int fd) REQUIRES(mLock);
 
     // Disconnect the SSL session and close the socket.
     void sslDisconnect() REQUIRES(mLock);
