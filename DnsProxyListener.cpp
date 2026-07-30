@@ -189,17 +189,29 @@ int extractResNsendAnswers(std::span<const uint8_t> answer, int ipType,
         if (ns_parserr(&handle, ns_s_an, i, &rr) < 0) {
             continue;
         }
+        if (ipType != ns_rr_type(rr)) {
+            continue;
+        }
         const uint8_t* rdata = ns_rr_rdata(rr);
-        if (ipType == ns_t_a) {
-            sockaddr_in sin = {.sin_family = AF_INET};
-            memcpy(&sin.sin_addr, rdata, sizeof(sin.sin_addr));
-            addIpAddrWithinLimit(ip_addrs, (sockaddr*)&sin, sizeof(sin));
-            total_ip_addr_count++;
-        } else if (ipType == ns_t_aaaa) {
-            sockaddr_in6 sin6 = {.sin6_family = AF_INET6};
-            memcpy(&sin6.sin6_addr, rdata, sizeof(sin6.sin6_addr));
-            addIpAddrWithinLimit(ip_addrs, (sockaddr*)&sin6, sizeof(sin6));
-            total_ip_addr_count++;
+        switch (ipType) {
+            case ns_t_a:
+                if (ns_rr_rdlen(rr) == sizeof(in_addr)) {
+                    sockaddr_in sin = {.sin_family = AF_INET};
+                    memcpy(&sin.sin_addr, rdata, sizeof(sin.sin_addr));
+                    addIpAddrWithinLimit(ip_addrs, (sockaddr*)&sin, sizeof(sin));
+                    total_ip_addr_count++;
+                }
+                break;
+            case ns_t_aaaa:
+                if (ns_rr_rdlen(rr) == sizeof(in6_addr)) {
+                    sockaddr_in6 sin6 = {.sin6_family = AF_INET6};
+                    memcpy(&sin6.sin6_addr, rdata, sizeof(sin6.sin6_addr));
+                    addIpAddrWithinLimit(ip_addrs, (sockaddr*)&sin6, sizeof(sin6));
+                    total_ip_addr_count++;
+                }
+                break;
+            default:
+                break;
         }
     }
 
