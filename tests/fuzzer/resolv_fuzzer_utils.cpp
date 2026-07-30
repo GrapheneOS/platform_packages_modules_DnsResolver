@@ -50,6 +50,10 @@ void InitDnsResolverCallbacks() {
     gResNetdCallbacks.check_calling_permission = [](const char*) -> bool { return true; };
     gResNetdCallbacks.get_network_context = [](uint32_t, uint32_t, android_net_context*) {};
     gResNetdCallbacks.log = [](const char*) {};
+    gResNetdCallbacks.tagSocket = [](int, uint32_t, uid_t, pid_t) -> int { return 0; };
+    gResNetdCallbacks.evaluate_domain_name = [](const android_net_context&, const char*) -> bool {
+        return true;
+    };
 }
 
 void InitServers() {
@@ -70,6 +74,9 @@ void CleanServers() {
 
 // Initializes servers only one time.
 bool DoInit() {
+    // TODO(b/513078214): Parameterize these tests to use the quiche 0.24 variant. Since we don't
+    // test DoH function calls in the fuzzer tests, it's fine to leave this as a constant for now.
+    loadDohLib("libresolvrs_doh_ffi_for_resolv_fuzzer.so");
     // Sets log level to WARNING to lower I/O time cost.
     resolv_set_log_severity(android::base::WARNING);
     doh_init_logger(DOH_LOG_LEVEL_WARN);

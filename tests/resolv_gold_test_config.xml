@@ -24,6 +24,10 @@
    </target_preparer>
    <target_preparer class="com.android.compatibility.common.tradefed.targetprep.FilePusher">
        <option name="cleanup" value="true" />
+       <option name="push" value="libresolvrs_doh_ffi_for_resolv_gold_test.so->/data/local/tmp/libresolvrs_doh_ffi_for_resolv_gold_test.so" />
+    </target_preparer>
+   <target_preparer class="com.android.compatibility.common.tradefed.targetprep.FilePusher">
+       <option name="cleanup" value="true" />
        <!-- Temporary solotuon for b/151392634 -->
        <option name="push" value="testdata->/data/local/tmp/testdata/" />
    </target_preparer>

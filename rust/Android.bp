@@ -83,12 +83,42 @@ rust_defaults {
         "libcrypto",
         "libssl",
     ],
+    sanitize: {
+        // Rust libraries statically linked into C++ fuzzers must set fuzzer: false to avoid
+        // duplicate libFuzzer entrypoints and conflicting sanitizer runtime symbol definitions.
+        fuzzer: false,
+    },
 }
 
 rust_ffi_static {
     name: "libresolvrs_ffi",
     defaults: ["resolvrs_defaults"],
-    features: ["android-ffi"],
+    features: [
+        "android-ffi",
+        "dns_proxy",
+    ],
+    prefer_rlib: true,
+    rlibs: [
+        "libcxx",
+    ],
+    apex_available: ["com.android.tethering"],
+    min_sdk_version: "apex_inherit",
+}
+
+// Soong's `dist` rule copies all `.so` files from test data directories into `$DIST_DIR`
+// solely by filename. Consequently, if multiple test targets declare the same shared library
+// in `data_libs` (e.g. `libresolvrs_doh_ffi`), `m dist` fails with conflicting dist sources
+// because each test produces an output copy with the identical basename.
+// To avoid filename conflicts during dist packaging while still pushing libraries to test
+// devices, we define `rust_defaults` and declare uniquely named `rust_ffi_shared` copies
+// for each test module that dynamically loads DoH (see b/529600820).
+rust_defaults {
+    name: "libresolvrs_doh_ffi_defaults",
+    defaults: ["resolvrs_defaults"],
+    features: [
+        "android-ffi",
+        "doh",
+    ],
     prefer_rlib: true,
     rlibs: [
         "libcxx",
@@ -98,8 +128,8 @@ rust_ffi_static {
     min_sdk_version: "apex_inherit",
 }
 
-rust_ffi_shared {
-    name: "libresolvrs_doh_ffi_q24",
+rust_defaults {
+    name: "libresolvrs_doh_ffi_q24_defaults",
     defaults: ["resolvrs_defaults"],
     features: [
         "android-ffi",
@@ -111,11 +141,53 @@ rust_ffi_shared {
         "libcxx",
         "libquiche",
     ],
-    static_libs: [
-        "libdns_proxy_cxx_bridge",
-    ],
     apex_available: ["com.android.tethering"],
     min_sdk_version: "apex_inherit",
+}
+
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi",
+    defaults: ["libresolvrs_doh_ffi_defaults"],
+}
+
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi_q24",
+    defaults: ["libresolvrs_doh_ffi_q24_defaults"],
+}
+
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi_for_resolv_unit_test",
+    defaults: ["libresolvrs_doh_ffi_defaults"],
+}
+
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi_q24_for_resolv_unit_test",
+    defaults: ["libresolvrs_doh_ffi_q24_defaults"],
+}
+
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi_for_doh_ffi_test",
+    defaults: ["libresolvrs_doh_ffi_defaults"],
+}
+
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi_q24_for_doh_ffi_test",
+    defaults: ["libresolvrs_doh_ffi_q24_defaults"],
+}
+
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi_for_resolv_gold_test",
+    defaults: ["libresolvrs_doh_ffi_defaults"],
+}
+
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi_for_resolv_fuzzer",
+    defaults: ["libresolvrs_doh_ffi_defaults"],
+}
+
+rust_ffi_shared {
+    name: "libresolvrs_doh_ffi_q24_for_resolv_fuzzer",
+    defaults: ["libresolvrs_doh_ffi_q24_defaults"],
 }
 
 cc_defaults {
@@ -132,25 +204,6 @@ cc_defaults {
         "libresolvrs_ffi",
         "libdns_proxy_cxx_bridge",
     ],
-}
-
-rust_ffi_static {
-    name: "libresolvrs_test_ffi",
-    defaults: ["resolvrs_defaults"],
-    features: ["android-ffi"],
-    prefer_rlib: true,
-    rlibs: [
-        "libcxx",
-        "libquiche_static-0.17",
-    ],
-    shared_libs: [
-        "libstatssocket",
-    ],
-    apex_available: [
-        "apex_available:platform",
-        "com.android.tethering",
-    ],
-    min_sdk_version: "apex_inherit",
 }
 
 rust_test {

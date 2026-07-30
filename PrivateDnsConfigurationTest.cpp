@@ -31,7 +31,8 @@ namespace android::net {
 
 using namespace std::chrono_literals;
 
-class PrivateDnsConfigurationTest : public NetNativeTestBase {
+class PrivateDnsConfigurationTest : public NetNativeTestBase,
+                                    public testing::WithParamInterface<bool> {
   public:
     using ServerIdentity = PrivateDnsConfiguration::ServerIdentity;
     using ConfigPriority = aidl::android::net::resolv::unstable::ConfigPriority;
@@ -73,7 +74,11 @@ class PrivateDnsConfigurationTest : public NetNativeTestBase {
                 .Times(testing::AnyNumber());
 
         resetDnsResolverCallbacks();
+        loadDohLib(GetParam() ? "libresolvrs_doh_ffi_q24_for_resolv_unit_test.so"
+                              : "libresolvrs_doh_ffi_for_resolv_unit_test.so");
+        doh_init_logger(DOH_LOG_LEVEL_DEBUG);
         mPdc.setObserver(&mObserver);
+        mPdc.initDoh();
         mPdc.mBackoffBuilder.withInitialRetransmissionTime(std::chrono::seconds(1))
                 .withMaximumRetransmissionTime(std::chrono::seconds(1));
 
@@ -249,7 +254,12 @@ class PrivateDnsConfigurationTest : public NetNativeTestBase {
     inline static char logLevelDnsTlsFrontend[10];
 };
 
-TEST_F(PrivateDnsConfigurationTest, ValidationSuccess) {
+INSTANTIATE_TEST_SUITE_P(PrivateDnsConfigurationTest, PrivateDnsConfigurationTest, testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                             return info.param ? "Quiche_0_24" : "Quiche_0_17";
+                         });
+
+TEST_P(PrivateDnsConfigurationTest, ValidationSuccess) {
     testing::InSequence seq;
     EXPECT_CALL(mObserver, onValidationStateUpdate(kServer1, Validation::in_process, mNetId));
     EXPECT_CALL(mObserver, onValidationStateUpdate(kServer1, Validation::success, mNetId));
@@ -260,7 +270,7 @@ TEST_F(PrivateDnsConfigurationTest, ValidationSuccess) {
     ASSERT_TRUE(PollForCondition([&]() { return mObserver.runningThreads == 0; }));
 }
 
-TEST_F(PrivateDnsConfigurationTest, ValidationFail_Opportunistic) {
+TEST_P(PrivateDnsConfigurationTest, ValidationFail_Opportunistic) {
     ASSERT_TRUE(backend.stopServer());
 
     testing::InSequence seq;
@@ -275,7 +285,7 @@ TEST_F(PrivateDnsConfigurationTest, ValidationFail_Opportunistic) {
     ASSERT_TRUE(backend.startServer());
 }
 
-TEST_F(PrivateDnsConfigurationTest, Revalidation_Opportunistic) {
+TEST_P(PrivateDnsConfigurationTest, Revalidation_Opportunistic) {
     const DnsTlsServer server(netdutils::IPSockAddr::toIPSockAddr(kServer1, 853));
 
     // Step 1: Set up and wait for validation complete.
@@ -310,7 +320,7 @@ TEST_F(PrivateDnsConfigurationTest, Revalidation_Opportunistic) {
     ASSERT_TRUE(PollForCondition([&]() { return mObserver.runningThreads == 0; }, 5000ms));
 }
 
-TEST_F(PrivateDnsConfigurationTest, ValidationBlock) {
+TEST_P(PrivateDnsConfigurationTest, ValidationBlock) {
     backend.setDeferredResp(true);
 
     // onValidationStateUpdate() is called in sequence.
@@ -354,7 +364,7 @@ TEST_F(PrivateDnsConfigurationTest, ValidationBlock) {
     expectPrivateDnsStatus(PrivateDnsMode::OPPORTUNISTIC);
 }
 
-TEST_F(PrivateDnsConfigurationTest, Validation_NetworkDestroyedOrOffMode) {
+TEST_P(PrivateDnsConfigurationTest, Validation_NetworkDestroyedOrOffMode) {
     for (const std::string_view config : {"OFF", "NETWORK_DESTROYED"}) {
         SCOPED_TRACE(config);
         backend.setDeferredResp(true);
@@ -380,7 +390,7 @@ TEST_F(PrivateDnsConfigurationTest, Validation_NetworkDestroyedOrOffMode) {
     }
 }
 
-TEST_F(PrivateDnsConfigurationTest, NoValidation) {
+TEST_P(PrivateDnsConfigurationTest, NoValidation) {
     // If onValidationStateUpdate() is called, the test will fail with uninteresting mock
     // function calls in the end of the test.
 
@@ -397,7 +407,7 @@ TEST_F(PrivateDnsConfigurationTest, NoValidation) {
     expectStatus();
 }
 
-TEST_F(PrivateDnsConfigurationTest, ServerIdentity_Comparison) {
+TEST_P(PrivateDnsConfigurationTest, ServerIdentity_Comparison) {
     DnsTlsServer server(netdutils::IPSockAddr::toIPSockAddr("127.0.0.1", 853));
     server.name = "dns.example.com";
 
@@ -418,7 +428,7 @@ TEST_F(PrivateDnsConfigurationTest, ServerIdentity_Comparison) {
     EXPECT_NE(ServerIdentity(server), ServerIdentity(other));
 }
 
-TEST_F(PrivateDnsConfigurationTest, RequestValidation) {
+TEST_P(PrivateDnsConfigurationTest, RequestValidation) {
     const DnsTlsServer server(netdutils::IPSockAddr::toIPSockAddr(kServer1, 853));
     const ServerIdentity identity(server);
 
@@ -473,7 +483,7 @@ TEST_F(PrivateDnsConfigurationTest, RequestValidation) {
     }
 }
 
-TEST_F(PrivateDnsConfigurationTest, GetPrivateDns) {
+TEST_P(PrivateDnsConfigurationTest, GetPrivateDns) {
     const DnsTlsServer server1(netdutils::IPSockAddr::toIPSockAddr(kServer1, 853));
     const DnsTlsServer server2(netdutils::IPSockAddr::toIPSockAddr(kServer2, 853));
 
@@ -495,7 +505,7 @@ TEST_F(PrivateDnsConfigurationTest, GetPrivateDns) {
 }
 
 // Tests that getStatusForMetrics() returns the correct data.
-TEST_F(PrivateDnsConfigurationTest, GetStatusForMetrics) {
+TEST_P(PrivateDnsConfigurationTest, GetStatusForMetrics) {
     tls2.stopServer();
     const DnsTlsServer server1(netdutils::IPSockAddr::toIPSockAddr(kServer1, 853));
     const DnsTlsServer server2(netdutils::IPSockAddr::toIPSockAddr(kServer2, 853));
@@ -550,7 +560,7 @@ TEST_F(PrivateDnsConfigurationTest, GetStatusForMetrics) {
     tls2.startServer();
 }
 
-TEST_F(PrivateDnsConfigurationTest, SetQueryParamsAssignments) {
+TEST_P(PrivateDnsConfigurationTest, SetQueryParamsAssignments) {
     const std::vector<QueryParamsAssignmentParcel>& assignments = {
             {.startUid = 1000,
              .endUid = 2000,
