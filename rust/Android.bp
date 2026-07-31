@@ -71,6 +71,7 @@ rust_defaults {
         "libsocket2",
         "libthiserror",
         "libtokio",
+        "libtokio_util",
         "libbase64_rust",
         "liblibc",
         "libring",

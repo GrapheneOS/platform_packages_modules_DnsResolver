@@ -29,6 +29,7 @@ use thiserror::Error;
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task;
+use tokio_util::sync::CancellationToken;
 
 pub mod driver;
 #[cfg(test)]
@@ -223,7 +224,13 @@ impl Connection {
         expiry: Option<BootTime>,
     ) -> Result<impl Future<Output = Option<Stream>> + use<>> {
         let (response_tx, response_rx) = oneshot::channel();
-        self.request_tx.send(Request { headers, response_tx, expiry }).await?;
-        Ok(async move { response_rx.await.ok() })
+        let cancel_token = CancellationToken::new();
+        self.request_tx
+            .send(Request { headers, response_tx, cancel_token: cancel_token.clone(), expiry })
+            .await?;
+        Ok(async move {
+            let _guard = cancel_token.drop_guard();
+            response_rx.await.ok()
+        })
     }
 }

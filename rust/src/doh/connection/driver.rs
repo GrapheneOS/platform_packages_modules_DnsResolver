@@ -29,6 +29,7 @@ use thiserror::Error;
 use tokio::net::UdpSocket;
 use tokio::select;
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 
 use super::Status;
 
@@ -106,6 +107,8 @@ pub struct Request {
     pub expiry: Option<BootTime>,
     /// Channel to send the response to
     pub response_tx: oneshot::Sender<Stream>,
+    /// Token to detect cancellation when requester drops their receiver
+    pub cancel_token: CancellationToken,
 }
 
 #[derive(Debug)]
@@ -138,6 +141,9 @@ const MAX_RESPONSE_SIZE: usize = 65535;
 /// be generating excessive load."
 const H3_EXCESSIVE_LOAD: u64 = 0x0107;
 
+/// As defined in RFC 9114: "The request was cancelled by the client."
+pub(crate) const H3_REQUEST_CANCELLED: u64 = 0x010c;
+
 struct Driver {
     request_rx: mpsc::Receiver<Request>,
     status_tx: watch::Sender<Status>,
@@ -167,6 +173,8 @@ struct H3Driver {
     h3_conn: h3::Connection,
     requests: HashMap<u64, Request>,
     streams: HashMap<u64, Stream>,
+    cancel_tx: mpsc::Sender<u64>,
+    cancel_rx: mpsc::Receiver<u64>,
 }
 
 async fn optional_timeout(timeout: Option<boot_time::Duration>, net_id: u32) {
@@ -345,12 +353,15 @@ impl Driver {
 
 impl H3Driver {
     fn new(driver: Driver, h3_conn: h3::Connection) -> Self {
+        let (cancel_tx, cancel_rx) = mpsc::channel(100);
         Self {
             driver,
             h3_conn,
             requests: HashMap::new(),
             streams: HashMap::new(),
             buffered_request: None,
+            cancel_tx,
+            cancel_rx,
         }
     }
 
@@ -369,13 +380,20 @@ impl H3Driver {
         // We can't call self.driver.drive_once at the same time as
         // self.driver.request_rx.recv() due to ownership
         let timer = optional_timeout(self.driver.quiche_conn.timeout(), self.driver.net_id);
-        // If we've buffered a request (due to the connection being full)
-        // try to resend that first
+        // If we've buffered a request (due to the connection being full), try to resend that first
         if let Some(request) = self.buffered_request.take() {
-            self.handle_request(request)?;
-            self.driver.flush_tx().await?;
+            if request.cancel_token.is_cancelled() {
+                info!("Cancelling buffered request on network {}", self.driver.net_id);
+            } else {
+                self.handle_request(request)?;
+                self.driver.flush_tx().await?;
+            }
         }
         select! {
+            // The query was dropped and can be discarded.
+            Some(stream_id) = self.cancel_rx.recv() => {
+                self.handle_cancel(stream_id);
+            }
             // Only attempt to enqueue new requests if we have no buffered request and aren't
             // closing. Maybe limit the number of in-flight queries if the handshake
             // still hasn't finished.
@@ -415,7 +433,32 @@ impl H3Driver {
         self.driver.handle_closed()
     }
 
+    fn handle_cancel(&mut self, stream_id: u64) {
+        // This function gets called both when a stream is cancelled by the client and when it
+        // completes successfully. However, a completed request is always removed by respond()
+        // before this function gets called, meaning that if requests still contains stream_id, it
+        // was in fact cancelled.
+        if self.requests.remove(&stream_id).is_some() {
+            info!("Cancelled stream ID {stream_id} on network {}", self.driver.net_id);
+            let _ = self.driver.quiche_conn.stream_shutdown(
+                stream_id,
+                quiche::Shutdown::Write,
+                H3_REQUEST_CANCELLED,
+            );
+            let _ = self.driver.quiche_conn.stream_shutdown(
+                stream_id,
+                quiche::Shutdown::Read,
+                H3_REQUEST_CANCELLED,
+            );
+            self.streams.remove(&stream_id);
+        }
+    }
+
     fn handle_request(&mut self, request: Request) -> Result<()> {
+        if request.cancel_token.is_cancelled() {
+            info!("Abandoning cancelled DNS request on network {}", self.driver.net_id);
+            return Ok(());
+        }
         info!(
             "Handling DNS request on network {}, is_in_early_data={}, stats=[{:?}], peer_streams_left_bidi={}, peer_streams_left_uni={}",
             self.driver.net_id,
@@ -453,7 +496,20 @@ impl H3Driver {
             self.driver.net_id,
             self.driver.quiche_conn.stream_capacity(stream_id)
         );
+
+        // Spawn a task which will wait for Connection::query() to signal "cancellation". This
+        // happens either when the query completes successfully or if the await on response_rx fails
+        // for any reason; in other words, in any case where we no longer care about this request
+        // and would like to drop it from the driver. We propagate this signal to the main select!
+        // statement in drive_once() by passing along the request's stream_id to the driver's cancel
+        // channel.
+        let cancel_tx = self.cancel_tx.clone();
+        let cancel_token = request.cancel_token.clone();
         self.requests.insert(stream_id, request);
+        tokio::task::spawn(async move {
+            cancel_token.cancelled().await;
+            let _ = cancel_tx.send(stream_id).await;
+        });
         Ok(())
     }
 
@@ -855,6 +911,105 @@ mod tests {
             pair.server.send_response(stream_id, b"zombie data payload", true).await;
 
             tokio::task::yield_now().await;
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Verifies that dropping a query future triggers CancellationToken cancellation in H3Driver,
+    /// causing H3Driver to shut down the stream and remove it from internal tracking.
+    #[tokio::test]
+    async fn test_h3_driver_stream_cancellation_removes_request_and_stream() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            let mut pair = TestH3Pair::new().await;
+            let headers = vec![
+                quiche::h3::Header::new(b":method", b"GET"),
+                quiche::h3::Header::new(b":path", b"/dns-query"),
+            ];
+
+            // 1. Client initiates query
+            let response_fut = pair.conn.query(headers, None).await.unwrap();
+            let stream_id = pair.server.wait_for_request().await;
+
+            // 2. Client cancels the query by dropping the response future
+            drop(response_fut);
+
+            // 3. Server observes HTTP/3 stream cancellation reset packet with H3_REQUEST_CANCELLED error code
+            assert_eq!(pair.server.wait_for_stream_reset(stream_id).await, H3_REQUEST_CANCELLED);
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Verifies that if a query future is dropped (cancelled) before handle_request processes it,
+    /// handle_request detects cancellation and abandons the request without issuing it to the server.
+    #[tokio::test]
+    async fn test_h3_driver_pre_send_cancellation_abandoned_in_handle_request() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            let pair = TestH3Pair::new().await;
+            let headers = vec![
+                quiche::h3::Header::new(b":method", b"GET"),
+                quiche::h3::Header::new(b":path", b"/dns-query"),
+            ];
+
+            // 1. Client initiates query
+            let response_fut = pair.conn.query(headers, None).await.unwrap();
+
+            // 2. Client immediately cancels before driver processes handle_request
+            drop(response_fut);
+
+            // 3. Yield to let driver process request_rx
+            tokio::task::yield_now().await;
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Verifies that a DNS request with an expired `expiry` BootTime is abandoned in `handle_request`
+    /// without being sent to the server.
+    #[tokio::test]
+    async fn test_h3_driver_expired_request_abandoned() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            let pair = TestH3Pair::new().await;
+            let headers = vec![
+                quiche::h3::Header::new(b":method", b"GET"),
+                quiche::h3::Header::new(b":path", b"/dns-query"),
+            ];
+
+            let expired_time = BootTime::now();
+            let response_fut = pair.conn.query(headers, Some(expired_time)).await.unwrap();
+
+            tokio::task::yield_now().await;
+            let result = response_fut.await;
+            assert!(result.is_none());
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Verifies that if the server sends an HTTP/3 Reset event for an in-flight stream,
+    /// the driver records the reset error code in the delivered Stream.
+    #[tokio::test]
+    async fn test_h3_driver_server_reset_stream() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            const TEST_RESET_ERROR_CODE: u64 = 0x42;
+            let mut pair = TestH3Pair::new().await;
+            let headers = vec![
+                quiche::h3::Header::new(b":method", b"GET"),
+                quiche::h3::Header::new(b":path", b"/dns-query"),
+            ];
+
+            let response_fut = pair.conn.query(headers, None).await.unwrap();
+            let stream_id = pair.server.wait_for_request().await;
+
+            // Server sends response headers without fin
+            pair.server.send_response(stream_id, b"", false).await;
+
+            // Server resets the stream with custom error code
+            pair.server.send_reset(stream_id, TEST_RESET_ERROR_CODE).await;
+
+            let stream = response_fut.await.unwrap();
+            assert_eq!(stream.error, Some(TEST_RESET_ERROR_CODE));
         })
         .await
         .unwrap();

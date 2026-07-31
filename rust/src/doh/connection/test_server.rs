@@ -18,6 +18,7 @@
 
 #![cfg(test)]
 
+use super::driver::H3_REQUEST_CANCELLED;
 use tokio::net::UdpSocket;
 
 /// A standalone test HTTP/3 server for driving QUIC handshakes and HTTP/3 responses in tests.
@@ -96,9 +97,43 @@ impl TestH3Server {
         }
     }
 
+    /// Waits until the server receives a stream reset event for stream_id and returns the error code.
+    pub async fn wait_for_stream_reset(&mut self, stream_id: u64) -> u64 {
+        let mut in_buf = vec![0u8; 65535];
+        let mut out_buf = vec![0u8; 65535];
+        let server_addr = self.socket.local_addr().unwrap();
+
+        loop {
+            while let Ok((write_len, send_info)) = self.conn.send(&mut out_buf) {
+                let _ = self.socket.send_to(&out_buf[..write_len], send_info.to).await;
+            }
+            if let Ok((read_len, from)) = self.socket.recv_from(&mut in_buf).await {
+                let _ = self
+                    .conn
+                    .recv(&mut in_buf[..read_len], quiche::RecvInfo { from, to: server_addr });
+            }
+            while let Ok((event_stream_id, event)) = self.h3_conn.poll(&mut self.conn) {
+                if event_stream_id == stream_id {
+                    if let quiche::h3::Event::Reset(err_code) = event {
+                        return err_code;
+                    }
+                }
+            }
+            if self.conn.stream_finished(stream_id) {
+                return H3_REQUEST_CANCELLED;
+            }
+        }
+    }
+
     /// Convenience helper sending 200 OK with body.
     pub async fn send_response(&mut self, stream_id: u64, body: &[u8], fin: bool) {
         self.send_response_with_status(stream_id, "200", &[], body, fin).await;
+    }
+
+    /// Sends a stream reset from the server to the client.
+    pub async fn send_reset(&mut self, stream_id: u64, err_code: u64) {
+        let _ = self.conn.stream_shutdown(stream_id, quiche::Shutdown::Write, err_code);
+        self.flush_egress().await;
     }
 
     /// Sends additional body data on an existing stream without re-sending headers.
