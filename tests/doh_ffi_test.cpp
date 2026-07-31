@@ -40,7 +40,9 @@ using android::base::unique_fd;
 // TODO: Move to DoHFFITest class.
 std::mutex m;
 std::condition_variable cv;
+bool validated = false;
 unsigned int dnsNetId;
+const char* server_ip;
 
 namespace {
 
@@ -87,6 +89,10 @@ INSTANTIATE_TEST_SUITE_P(DoHFFITest, DoHFFITest, testing::Bool(),
                          });
 
 TEST_P(DoHFFITest, SmokeTest) {
+    {
+        std::lock_guard<std::mutex> lock(m);
+        validated = false;
+    }
     getNetworkForDns(&dnsNetId);
     ASSERT_GE(dnsNetId, MINIMAL_NET_ID) << "No available networks";
     LOG(INFO) << "dnsNetId: " << dnsNetId;
@@ -95,7 +101,7 @@ TEST_P(DoHFFITest, SmokeTest) {
     const bool have_ipv6 = haveIpv6();
     ASSERT_TRUE(have_ipv4 | have_ipv6) << "No connectivity on network " << dnsNetId;
 
-    const static char* server_ip = have_ipv6 ? GOOGLE_SERVER_IPV6 : GOOGLE_SERVER_IP;
+    server_ip = have_ipv6 ? GOOGLE_SERVER_IPV6 : GOOGLE_SERVER_IP;
     auto validation_cb = [](uint32_t netId, uint32_t configId, bool success, const char* ip_addr,
                             const char* host) {
         EXPECT_EQ(netId, dnsNetId);
@@ -103,6 +109,10 @@ TEST_P(DoHFFITest, SmokeTest) {
         EXPECT_TRUE(success);
         EXPECT_STREQ(ip_addr, server_ip);
         EXPECT_STREQ(host, "");
+        {
+            std::lock_guard<std::mutex> lock(m);
+            validated = true;
+        }
         cv.notify_one();
     };
 
@@ -127,9 +137,10 @@ TEST_P(DoHFFITest, SmokeTest) {
                              /* PrivateDnsMode::STRICT */ 2),
               0);
     {
-        std::unique_lock<std::mutex> lk(m);
-        EXPECT_EQ(cv.wait_for(lk, std::chrono::milliseconds(TIMEOUT_MS)),
-                  std::cv_status::no_timeout);
+        std::unique_lock<std::mutex> lock(m);
+        EXPECT_TRUE(cv.wait_for(lock, std::chrono::milliseconds(TIMEOUT_MS),
+                                [] { return validated; }))
+                << "DNS server did not validate within " << TIMEOUT_MS << "ms";
     }
 
     std::vector<uint8_t> buf(MAXPACKET, 0);
