@@ -32,6 +32,7 @@
 #include <netdutils/NetNativeTestBase.h>
 
 #include "Experiments.h"
+#include "PrivateDnsCommon.h"
 #include "resolv_cache.h"
 #include "resolv_private.h"
 #include "stats.h"
@@ -41,12 +42,16 @@
 
 using namespace std::chrono_literals;
 
+using android::net::kLegacyConfigId;
 using android::netdutils::IPSockAddr;
 
 const std::string kMaxCacheEntriesFlag("persist.device_config.netd_native.max_cache_entries");
 
 constexpr int TEST_NETID_2 = 31;
 constexpr int DNS_PORT = 53;
+constexpr int CONFIG_ID_1 = 1;
+constexpr int CONFIG_ID_2 = 2;
+constexpr int CONFIG_ID_3 = 3;
 
 // Constant values sync'd from res_cache.cpp
 constexpr int DNS_HEADER_SIZE = 12;
@@ -163,10 +168,11 @@ class ResolvCacheTest : public NetNativeTestBase {
     }
 
     [[nodiscard]] bool cacheLookup(ResolvCacheStatus expectedCacheStatus, uint32_t netId,
-                                   const CacheEntry& ce, uint32_t flags = 0) {
+                                   unsigned configId, const CacheEntry& ce, uint32_t flags = 0) {
         int anslen = 0;
         std::vector<uint8_t> answer(MAXPACKET);
-        const auto cacheStatus = resolv_cache_lookup(netId, ce.query, answer, &anslen, flags);
+        const auto cacheStatus =
+                resolv_cache_lookup(netId, configId, ce.query, answer, &anslen, flags);
         if (cacheStatus != expectedCacheStatus) {
             ADD_FAILURE() << "cacheStatus: expected = " << expectedCacheStatus
                           << ", actual =" << cacheStatus;
@@ -187,25 +193,31 @@ class ResolvCacheTest : public NetNativeTestBase {
         return resolv_create_cache_for_net(netId);
     }
 
+    int cacheSetConfigIdsForNet(uint32_t netId, const std::vector<unsigned>& configIds) {
+        resolv_set_config_ids_for_net(netId, configIds);
+        return 0;
+    }
+
     void cacheDelete(uint32_t netId) {
         resolv_delete_cache_for_net(netId);
     }
 
-    int cacheAdd(uint32_t netId, const CacheEntry& ce) {
-        return resolv_cache_add(netId, ce.query, ce.answer);
+    int cacheAdd(uint32_t netId, unsigned configId, const CacheEntry& ce) {
+        return resolv_cache_add(netId, configId, ce.query, ce.answer);
     }
 
-    int cacheAdd(uint32_t netId, const std::vector<uint8_t>& query,
+    int cacheAdd(uint32_t netId, unsigned configId, const std::vector<uint8_t>& query,
                  const std::vector<uint8_t>& answer) {
-        return resolv_cache_add(netId, query, answer);
+        return resolv_cache_add(netId, configId, query, answer);
     }
 
-    int cacheGetExpiration(uint32_t netId, const std::vector<uint8_t>& query, time_t* expiration) {
-        return resolv_cache_get_expiration(netId, query, expiration);
+    int cacheGetExpiration(uint32_t netId, unsigned configId, const std::vector<uint8_t>& query,
+                           time_t* expiration) {
+        return resolv_cache_get_expiration(netId, configId, query, expiration);
     }
 
-    void cacheQueryFailed(uint32_t netId, const CacheEntry& ce, uint32_t flags) {
-        _resolv_cache_query_failed(netId, ce.query, flags);
+    void cacheQueryFailed(uint32_t netId, unsigned configId, const CacheEntry& ce, uint32_t flags) {
+        _resolv_cache_query_failed(netId, configId, ce.query, flags);
     }
 
     int cacheSetupResolver(uint32_t netId, const SetupParams& setup) {
@@ -300,94 +312,107 @@ TEST_F(ResolvCacheTest, CreateAndDeleteCache) {
 // Missing checks for the argument 'answer'.
 TEST_F(ResolvCacheTest, CacheAdd_InvalidArgs) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
 
     const std::vector<uint8_t> queryEmpty(MAXPACKET, 0);
     const std::vector<uint8_t> queryTooSmall(DNS_HEADER_SIZE - 1, 0);
     CacheEntry ce = makeCacheEntry(QUERY, "valid.cache", ns_c_in, ns_t_a, "1.2.3.4");
 
-    EXPECT_EQ(-EINVAL, cacheAdd(TEST_NETID, queryEmpty, ce.answer));
-    EXPECT_EQ(-EINVAL, cacheAdd(TEST_NETID, queryTooSmall, ce.answer));
+    EXPECT_EQ(-EINVAL, cacheAdd(TEST_NETID, CONFIG_ID_1, queryEmpty, ce.answer));
+    EXPECT_EQ(-EINVAL, cacheAdd(TEST_NETID, CONFIG_ID_1, queryTooSmall, ce.answer));
 
-    // Cache not existent in TEST_NETID_2.
-    EXPECT_EQ(-ENONET, cacheAdd(TEST_NETID_2, ce));
+    // Cache with CONFIG_ID_2 not existent in TEST_NETID_1.
+    EXPECT_EQ(-ENONET, cacheAdd(TEST_NETID, CONFIG_ID_2, ce));
+
+    // Cache with CONFIG_ID not existent in TEST_NETID_2.
+    EXPECT_EQ(-ENONET, cacheAdd(TEST_NETID_2, CONFIG_ID_1, ce));
 }
 
 TEST_F(ResolvCacheTest, CacheAdd_DuplicateEntry) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
     CacheEntry ce = makeCacheEntry(QUERY, "existent.in.cache", ns_c_in, ns_t_a, "1.2.3.4");
     time_t now = currentTime();
 
     // Add the cache entry.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce));
 
     // Get the expiration time and verify its value is greater than now.
     time_t expiration1;
-    EXPECT_EQ(0, cacheGetExpiration(TEST_NETID, ce.query, &expiration1));
+    EXPECT_EQ(0, cacheGetExpiration(TEST_NETID, CONFIG_ID_1, ce.query, &expiration1));
     EXPECT_GT(expiration1, now);
 
     // Adding the duplicate entry will return an error, and the expiration time won't be modified.
-    EXPECT_EQ(-EEXIST, cacheAdd(TEST_NETID, ce));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce));
+    EXPECT_EQ(-EEXIST, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce));
     time_t expiration2;
-    EXPECT_EQ(0, cacheGetExpiration(TEST_NETID, ce.query, &expiration2));
+    EXPECT_EQ(0, cacheGetExpiration(TEST_NETID, CONFIG_ID_1, ce.query, &expiration2));
     EXPECT_EQ(expiration1, expiration2);
 }
 
 TEST_F(ResolvCacheTest, CacheLookup) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
     EXPECT_EQ(0, cacheCreate(TEST_NETID_2));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID_2, {CONFIG_ID_1}));
     CacheEntry ce = makeCacheEntry(QUERY, "existent.in.cache", ns_c_in, ns_t_a, "1.2.3.4");
 
     // Cache found in network 1.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce));
 
     // No cache found in network 2.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID_2, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID_2, CONFIG_ID_1, ce));
 
     ce = makeCacheEntry(QUERY, "existent.in.cache", ns_c_in, ns_t_aaaa, "2001:db8::1.2.3.4");
 
     // type A and AAAA are independent.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce));
 }
 
 TEST_F(ResolvCacheTest, CacheLookup_CacheFlags) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
     std::vector<char> answerFromCache;
     CacheEntry ce = makeCacheEntry(QUERY, "existent.in.cache", ns_c_in, ns_t_a, "1.2.3.4");
 
     // The entry can't be found when only no-cache-lookup bit is carried.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce, ANDROID_RESOLV_NO_CACHE_LOOKUP));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce,
+                            ANDROID_RESOLV_NO_CACHE_LOOKUP));
 
     // Ensure RESOLV_CACHE_SKIP is returned when there's no such the same entry in the cache.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_SKIP, TEST_NETID, ce, ANDROID_RESOLV_NO_CACHE_STORE));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_SKIP, TEST_NETID, CONFIG_ID_1, ce,
+                            ANDROID_RESOLV_NO_CACHE_STORE));
 
     // Skip the cache lookup if no-cache-lookup and no-cache-store bits are carried
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_SKIP, TEST_NETID, ce,
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_SKIP, TEST_NETID, CONFIG_ID_1, ce,
                             ANDROID_RESOLV_NO_CACHE_LOOKUP | ANDROID_RESOLV_NO_CACHE_STORE));
 
     // Add the cache entry.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce));
 
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce, ANDROID_RESOLV_NO_CACHE_LOOKUP));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce,
+                            ANDROID_RESOLV_NO_CACHE_LOOKUP));
 
     // Now no-cache-store has no effect if a same entry is existent in the cache.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_SKIP, TEST_NETID, ce, ANDROID_RESOLV_NO_CACHE_STORE));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_SKIP, TEST_NETID, CONFIG_ID_1, ce,
+                            ANDROID_RESOLV_NO_CACHE_STORE));
 
     // Skip the cache lookup again regardless of a same entry being already in the cache.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_SKIP, TEST_NETID, ce,
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_SKIP, TEST_NETID, CONFIG_ID_1, ce,
                             ANDROID_RESOLV_NO_CACHE_LOOKUP | ANDROID_RESOLV_NO_CACHE_STORE));
 }
 
 TEST_F(ResolvCacheTest, CacheLookup_Types) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
     static const struct QueryTypes {
         int type;
         std::string rdata;
@@ -404,14 +429,15 @@ TEST_F(ResolvCacheTest, CacheLookup_Types) {
         SCOPED_TRACE(name);
 
         CacheEntry ce = makeCacheEntry(QUERY, name.data(), ns_c_in, t.type, t.rdata.data());
-        EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
-        EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
-        EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce));
+        EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
+        EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
+        EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce));
     }
 }
 
 TEST_F(ResolvCacheTest, CacheLookup_InvalidArgs) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
 
     const std::vector<uint8_t> queryEmpty(MAXPACKET, 0);
     const std::vector<uint8_t> queryTooSmall(DNS_HEADER_SIZE - 1, 0);
@@ -420,61 +446,85 @@ TEST_F(ResolvCacheTest, CacheLookup_InvalidArgs) {
     auto cacheLookupFn = [](const std::vector<uint8_t>& query,
                             std::vector<uint8_t> answer) -> ResolvCacheStatus {
         int anslen = 0;
-        return resolv_cache_lookup(TEST_NETID, query, answer, &anslen, 0);
+        return resolv_cache_lookup(TEST_NETID, CONFIG_ID_1, query, answer, &anslen, 0);
     };
 
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
 
     EXPECT_EQ(RESOLV_CACHE_UNSUPPORTED, cacheLookupFn(queryEmpty, ce.answer));
     EXPECT_EQ(RESOLV_CACHE_UNSUPPORTED, cacheLookupFn(queryTooSmall, ce.answer));
     EXPECT_EQ(RESOLV_CACHE_UNSUPPORTED, cacheLookupFn(ce.query, answerTooSmall));
 
     // It can actually be found with valid arguments.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce));
 
     // Cache not existent in TEST_NETID_2.
-    EXPECT_EQ(-ENONET, cacheAdd(TEST_NETID_2, ce));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_UNSUPPORTED, TEST_NETID_2, ce));
+    EXPECT_EQ(-ENONET, cacheAdd(TEST_NETID_2, CONFIG_ID_1, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_UNSUPPORTED, TEST_NETID_2, CONFIG_ID_1, ce));
 }
 
 TEST_F(ResolvCacheTest, CacheLookup_Expired) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
 
     // An entry with zero ttl won't be stored in the cache.
     CacheEntry ce = makeCacheEntry(QUERY, "expired.in.0s", ns_c_in, ns_t_a, "1.2.3.4", 0s);
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
 
     // Create an entry expired in 1s.
     ce = makeCacheEntry(QUERY, "expired.in.1s", ns_c_in, ns_t_a, "1.2.3.4", 1s);
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
 
     // Cache found.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce));
     time_t expiration;
-    EXPECT_EQ(0, cacheGetExpiration(TEST_NETID, ce.query, &expiration));
+    EXPECT_EQ(0, cacheGetExpiration(TEST_NETID, CONFIG_ID_1, ce.query, &expiration));
 
     // Wait for the cache expired.
     std::this_thread::sleep_for(1500ms);
     EXPECT_GE(currentTime(), expiration);
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
+}
+
+TEST_F(ResolvCacheTest, CacheLookup_MultiConfigsCacheIsolation) {
+    EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1, CONFIG_ID_2}));
+
+    // Add ce1 to CONFIG_ID.
+    CacheEntry ce1 = makeCacheEntry(QUERY, "www.example.com.", ns_c_in, ns_t_a, "1.2.3.4");
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce1));
+
+    // Verify it is in CONFIG_ID but not in CONFIG_ID_2.
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce1));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_2, ce1));
+
+    // Add ce2 to CONFIG_ID_2 (same query, different answer).
+    CacheEntry ce2 = makeCacheEntry(QUERY, "www.example.com.", ns_c_in, ns_t_a, "5.6.7.8");
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_2, ce2));
+
+    // Verify it is in CONFIG_ID_2 (returns answer2).
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce1));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_2, ce2));
 }
 
 TEST_F(ResolvCacheTest, PendingRequest_QueryDeferred) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
     EXPECT_EQ(0, cacheCreate(TEST_NETID_2));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID_2, {CONFIG_ID_1}));
 
     CacheEntry ce = makeCacheEntry(QUERY, "query.deferred", ns_c_in, ns_t_a, "1.2.3.4");
     std::atomic_bool done(false);
 
     // This is the first lookup. The following lookups from other threads will be in the
     // pending request list.
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
 
     std::vector<std::thread> threads(5);
     for (std::thread& thread : threads) {
         thread = std::thread([&]() {
-            EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce));
+            EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce));
 
             // Ensure this thread gets stuck in lookups before we wake it.
             EXPECT_TRUE(done);
@@ -487,11 +537,11 @@ TEST_F(ResolvCacheTest, PendingRequest_QueryDeferred) {
     std::this_thread::sleep_for(100ms);
 
     // The threads keep waiting regardless of any other networks or even if cache flag is set.
-    EXPECT_EQ(0, cacheAdd(TEST_NETID_2, ce));
-    cacheQueryFailed(TEST_NETID, ce, ANDROID_RESOLV_NO_CACHE_STORE);
-    cacheQueryFailed(TEST_NETID, ce, ANDROID_RESOLV_NO_CACHE_LOOKUP);
-    cacheQueryFailed(TEST_NETID_2, ce, ANDROID_RESOLV_NO_CACHE_STORE);
-    cacheQueryFailed(TEST_NETID_2, ce, ANDROID_RESOLV_NO_CACHE_LOOKUP);
+    EXPECT_EQ(0, cacheAdd(TEST_NETID_2, CONFIG_ID_1, ce));
+    cacheQueryFailed(TEST_NETID, CONFIG_ID_1, ce, ANDROID_RESOLV_NO_CACHE_STORE);
+    cacheQueryFailed(TEST_NETID, CONFIG_ID_1, ce, ANDROID_RESOLV_NO_CACHE_LOOKUP);
+    cacheQueryFailed(TEST_NETID_2, CONFIG_ID_1, ce, ANDROID_RESOLV_NO_CACHE_STORE);
+    cacheQueryFailed(TEST_NETID_2, CONFIG_ID_1, ce, ANDROID_RESOLV_NO_CACHE_LOOKUP);
     cacheDelete(TEST_NETID_2);
 
     // Ensure none of the threads has finished the lookups.
@@ -499,7 +549,7 @@ TEST_F(ResolvCacheTest, PendingRequest_QueryDeferred) {
 
     // Wake up the threads
     done = true;
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
 
     for (std::thread& thread : threads) {
         thread.join();
@@ -508,16 +558,17 @@ TEST_F(ResolvCacheTest, PendingRequest_QueryDeferred) {
 
 TEST_F(ResolvCacheTest, PendingRequest_QueryFailed) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
 
     CacheEntry ce = makeCacheEntry(QUERY, "query.failed", ns_c_in, ns_t_a, "1.2.3.4");
     std::atomic_bool done(false);
 
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
 
     std::vector<std::thread> threads(5);
     for (std::thread& thread : threads) {
         thread = std::thread([&]() {
-            EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
+            EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
 
             // Ensure this thread gets stuck in lookups before we wake it.
             EXPECT_TRUE(done);
@@ -529,7 +580,7 @@ TEST_F(ResolvCacheTest, PendingRequest_QueryFailed) {
 
     // Wake up the threads
     done = true;
-    cacheQueryFailed(TEST_NETID, ce, 0);
+    cacheQueryFailed(TEST_NETID, CONFIG_ID_1, ce, 0);
 
     for (std::thread& thread : threads) {
         thread.join();
@@ -538,17 +589,19 @@ TEST_F(ResolvCacheTest, PendingRequest_QueryFailed) {
 
 TEST_F(ResolvCacheTest, PendingRequest_CacheDestroyed) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
     EXPECT_EQ(0, cacheCreate(TEST_NETID_2));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID_2, {CONFIG_ID_1}));
 
     CacheEntry ce = makeCacheEntry(QUERY, "query.failed", ns_c_in, ns_t_a, "1.2.3.4");
     std::atomic_bool done(false);
 
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
 
     std::vector<std::thread> threads(5);
     for (std::thread& thread : threads) {
         thread = std::thread([&]() {
-            EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce));
+            EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce));
 
             // Ensure this thread gets stuck in lookups before we wake it.
             EXPECT_TRUE(done);
@@ -575,15 +628,16 @@ TEST_F(ResolvCacheTest, PendingRequest_CacheDestroyed) {
 
 TEST_F(ResolvCacheTest, MaxEntries) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
     std::vector<CacheEntry> ces;
-    const int max_cache_entries = resolv_get_max_cache_entries(TEST_NETID);
+    const int max_cache_entries = resolv_get_max_cache_entries(TEST_NETID, CONFIG_ID_1);
 
     for (int i = 0; i < 2 * max_cache_entries; i++) {
         std::string qname = fmt::format("cache.{:06d}", i);
         SCOPED_TRACE(qname);
         CacheEntry ce = makeCacheEntry(QUERY, qname.data(), ns_c_in, ns_t_a, "1.2.3.4");
-        EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
-        EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce));
+        EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
+        EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce));
         ces.emplace_back(ce);
     }
 
@@ -593,32 +647,33 @@ TEST_F(ResolvCacheTest, MaxEntries) {
         if (i < max_cache_entries) {
             // Because the cache is LRU, the oldest queries should have been purged,
             // and the most recent max_cache_entries ones should still be present.
-            EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ces[i]));
+            EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ces[i]));
         } else {
-            EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ces[i]));
+            EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ces[i]));
         }
     }
 }
 
 TEST_F(ResolvCacheTest, CacheFull) {
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
 
     CacheEntry ce1 = makeCacheEntry(QUERY, "cache.000000", ns_c_in, ns_t_a, "1.2.3.4", 100s);
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce1));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce1));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce1));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce1));
 
     CacheEntry ce2 = makeCacheEntry(QUERY, "cache.000001", ns_c_in, ns_t_a, "1.2.3.4", 1s);
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce2));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce2));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce2));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce2));
 
     // Stuff the resolver cache.
-    const int max_cache_entries = resolv_get_max_cache_entries(TEST_NETID);
+    const int max_cache_entries = resolv_get_max_cache_entries(TEST_NETID, CONFIG_ID_1);
     for (int i = 2; i < max_cache_entries; i++) {
         std::string qname = fmt::format("cache.{:06d}", i);
         SCOPED_TRACE(qname);
         CacheEntry ce = makeCacheEntry(QUERY, qname.data(), ns_c_in, ns_t_a, "1.2.3.4", 50s);
-        EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
-        EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce));
+        EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce));
+        EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce));
     }
 
     // Wait for ce2 expired.
@@ -626,15 +681,15 @@ TEST_F(ResolvCacheTest, CacheFull) {
 
     // The cache is full now, and the expired ce2 will be removed first.
     CacheEntry ce3 = makeCacheEntry(QUERY, "cache.overfilled.1", ns_c_in, ns_t_a, "1.2.3.4", 50s);
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce3));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce3));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce2));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce3));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce3));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce2));
 
     // The cache is full again but there's no one expired, so the oldest ce1 will be removed.
     CacheEntry ce4 = makeCacheEntry(QUERY, "cache.overfilled.2", ns_c_in, ns_t_a, "1.2.3.4", 50s);
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce4));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, ce4));
-    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, ce1));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce4));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce4));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_NOTFOUND, TEST_NETID, CONFIG_ID_1, ce1));
 }
 
 class ResolvCacheParameterizedTest : public ResolvCacheTest,
@@ -651,7 +706,8 @@ TEST_P(ResolvCacheParameterizedTest, IrrationalCacheSize) {
     ScopedSystemProperties sp1(kMaxCacheEntriesFlag, std::to_string(GetParam()));
     android::net::Experiments::getInstance()->update();
     EXPECT_EQ(0, cacheCreate(TEST_NETID));
-    EXPECT_EQ(MAX_ENTRIES_DEFAULT, resolv_get_max_cache_entries(TEST_NETID));
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1}));
+    EXPECT_EQ(MAX_ENTRIES_DEFAULT, resolv_get_max_cache_entries(TEST_NETID, CONFIG_ID_1));
 }
 
 TEST_F(ResolvCacheTest, ResolverSetup) {
@@ -844,14 +900,15 @@ TEST_F(ResolvCacheTest, GetHostByAddrFromCache) {
 
     // no v4 match in cache
     CacheEntry ce = makeCacheEntry(QUERY, "any.data", ns_c_in, ns_t_a, "1.2.3.4");
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
+    // Note: resolv_gethostbyaddr_from_cache only support for cache with configId 0.
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, kLegacyConfigId, ce));
     EXPECT_FALSE(resolv_gethostbyaddr_from_cache(TEST_NETID, domain_name, NS_MAXDNAME, query_v4,
                                                  AF_INET));
     EXPECT_STREQ("", domain_name);
 
     // v4 match
     ce = makeCacheEntry(QUERY, answer, ns_c_in, ns_t_a, query_v4);
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, kLegacyConfigId, ce));
     EXPECT_TRUE(resolv_gethostbyaddr_from_cache(TEST_NETID, domain_name, NS_MAXDNAME, query_v4,
                                                 AF_INET));
     EXPECT_STREQ(answer, domain_name);
@@ -864,7 +921,7 @@ TEST_F(ResolvCacheTest, GetHostByAddrFromCache) {
 
     // v6 match
     ce = makeCacheEntry(QUERY, answer, ns_c_in, ns_t_aaaa, query_v6);
-    EXPECT_EQ(0, cacheAdd(TEST_NETID, ce));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, kLegacyConfigId, ce));
     EXPECT_TRUE(resolv_gethostbyaddr_from_cache(TEST_NETID, domain_name, NS_MAXDNAME, query_v6,
                                                 AF_INET6));
     EXPECT_STREQ(answer, domain_name);
@@ -1157,6 +1214,37 @@ TEST_F(ResolvCacheTest, MdnsEventSubsampling) {
                     testing::UnorderedElementsAreArray({"7:10", "10:0"}));
     }
 }
+TEST_F(ResolvCacheTest, SetMultipleConfigIdsForNet) {
+    EXPECT_EQ(0, cacheCreate(TEST_NETID));
+
+    // 1. Create caches for config 1 and 2.
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_1, CONFIG_ID_2}));
+
+    CacheEntry ce1 = makeCacheEntry(QUERY, "config1.example.com", ns_c_in, ns_t_a, "1.2.3.4");
+    CacheEntry ce2 = makeCacheEntry(QUERY, "config2.example.com", ns_c_in, ns_t_a, "5.6.7.8");
+
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_1, ce1));
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_2, ce2));
+
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_1, ce1));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_2, ce2));
+
+    // 2. Update to config 2 and 3 (config 1 should be deleted, 2 preserved, 3 created).
+    EXPECT_EQ(0, cacheSetConfigIdsForNet(TEST_NETID, {CONFIG_ID_2, CONFIG_ID_3}));
+
+    // Config 1 cache should be deleted, lookup returns UNSUPPORTED because
+    // the cache no longer exists for this config.
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_UNSUPPORTED, TEST_NETID, CONFIG_ID_1, ce1));
+
+    // Config 2 cache should be preserved (with its entries).
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_2, ce2));
+
+    // Config 3 cache should be created.
+    CacheEntry ce3 = makeCacheEntry(QUERY, "config3.example.com", ns_c_in, ns_t_a, "9.10.11.12");
+    EXPECT_EQ(0, cacheAdd(TEST_NETID, CONFIG_ID_3, ce3));
+    EXPECT_TRUE(cacheLookup(RESOLV_CACHE_FOUND, TEST_NETID, CONFIG_ID_3, ce3));
+}
+
 // TODO: Tests for NetConfig, including:
 //     - res_stats
 //         -- _resolv_cache_add_resolver_stats_sample()
