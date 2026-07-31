@@ -44,11 +44,12 @@ tokio = { version = "1.52.3", features = ["macros", "net", "rt", "rt-multi-threa
 url = "2.5.8"
 
 [features]
-default = ["quiche_0_24"]
+default = ["quiche_0_24", "doh", "dns_proxy"]
 android-ffi = ["dep:cxx"]
 statslog = []
 quiche_0_24 = []
 doh = []
+dns_proxy = []
 
 [lib]
 name = "android_dns_proxy"
