@@ -79,8 +79,13 @@ class DnsTlsSocket : public IDnsTlsSocket {
     };
 
     DnsTlsSocket(const DnsTlsServer& server, unsigned mark,
-                 IDnsTlsSocketObserver* _Nonnull observer, DnsTlsSessionCache* _Nonnull cache)
-        : mMark(mark), mServer(server), mObserver(observer), mCache(cache) {}
+                 IDnsTlsSocketObserver* _Nonnull observer, DnsTlsSessionCache* _Nonnull cache,
+                 std::chrono::seconds idleTimeout = kIdleTimeout)
+        : mMark(mark),
+          mServer(server),
+          mObserver(observer),
+          mCache(cache),
+          mIdleTimeout(idleTimeout) {}
     ~DnsTlsSocket();
 
     // Creates the SSL context for this session. Returns false on failure.
@@ -123,13 +128,13 @@ class DnsTlsSocket : public IDnsTlsSocket {
     void sslDisconnect() REQUIRES(mLock);
 
     // Writes a buffer to the socket.
-    bool sslWrite(const netdutils::Slice buffer) REQUIRES(mLock);
+    bool sslWrite(const netdutils::Slice buffer, int timeoutMs = -1) REQUIRES(mLock);
 
     // Reads exactly the specified number of bytes from the socket, or fails.
     // Returns SSL_ERROR_NONE on success.
     // If |wait| is true, then this function always blocks.  Otherwise, it
     // will return SSL_ERROR_WANT_READ if there is no data from the server to read.
-    int sslRead(const netdutils::Slice buffer, bool wait) REQUIRES(mLock);
+    int sslRead(const netdutils::Slice buffer, bool wait, int timeoutMs = -1) REQUIRES(mLock);
 
     bool sendQuery(const std::vector<uint8_t>& buf) REQUIRES(mLock);
 
@@ -181,6 +186,7 @@ class DnsTlsSocket : public IDnsTlsSocket {
     const DnsTlsServer mServer;
     IDnsTlsSocketObserver* _Nonnull const mObserver;
     DnsTlsSessionCache* _Nonnull const mCache;
+    const std::chrono::seconds mIdleTimeout;
     State mState GUARDED_BY(mLock) = State::UNINITIALIZED;
 
     // If true, defer the handshake to the loop thread; otherwise, run the handshake on caller's
