@@ -41,6 +41,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <arpa/inet.h>
@@ -74,6 +75,7 @@ using android::net::DnsQueryEvent;
 using android::net::DnsStats;
 using android::net::Experiments;
 using android::net::kCleartextConfigId;
+using android::net::kLegacyConfigId;
 using android::net::PROTO_TCP;
 using android::net::PROTO_UDP;
 using android::net::Protocol;
@@ -1010,10 +1012,14 @@ struct Cache {
 };
 
 struct NetConfig {
+    using ConfigId = unsigned;
+
     explicit NetConfig(unsigned netId) : netid(netId) {
-        cache = std::make_unique<Cache>();
         dns_event_subsampling_map = resolv_get_dns_event_subsampling_map(false);
         mdns_event_subsampling_map = resolv_get_dns_event_subsampling_map(true);
+
+        // TODO: Remove this once the legacy code is removed.
+        caches[kLegacyConfigId] = std::make_unique<Cache>();
     }
     int nameserverCount() { return nameserverSockAddrs.size(); }
     int setOptions(const ResolverOptionsParcel& resolverOptions) {
@@ -1034,7 +1040,7 @@ struct NetConfig {
         return 0;
     }
     const unsigned netid;
-    std::unique_ptr<Cache> cache;
+    std::unordered_map<ConfigId, std::unique_ptr<Cache>> caches;
     std::vector<std::string> nameservers;
     std::vector<IPSockAddr> nameserverSockAddrs;
     int revision_id = 0;  // # times the nameservers have been replaced
@@ -1065,7 +1071,7 @@ struct NetConfig {
 };
 
 /* gets cache associated with a network, or NULL if none exists */
-static Cache* find_named_cache_locked(unsigned netid) REQUIRES(cache_mutex);
+static Cache* find_named_cache_locked(unsigned netid, unsigned configId) REQUIRES(cache_mutex);
 
 // Return true - if there is a pending request in |cache| matching |key|.
 // Return false - if no pending request is found matching the key. Optionally
@@ -1113,7 +1119,8 @@ static void cache_notify_waiting_tid_locked(struct Cache* cache, const Entry* ke
     }
 }
 
-void _resolv_cache_query_failed(unsigned netid, span<const uint8_t> query, uint32_t flags) {
+void _resolv_cache_query_failed(unsigned netid, unsigned configId, span<const uint8_t> query,
+                                uint32_t flags) {
     // We should not notify with these flags.
     if (flags & (ANDROID_RESOLV_NO_CACHE_STORE | ANDROID_RESOLV_NO_CACHE_LOOKUP)) {
         return;
@@ -1124,7 +1131,7 @@ void _resolv_cache_query_failed(unsigned netid, span<const uint8_t> query, uint3
 
     std::lock_guard guard(cache_mutex);
 
-    Cache* cache = find_named_cache_locked(netid);
+    Cache* cache = find_named_cache_locked(netid, configId);
 
     if (cache) {
         cache_notify_waiting_tid_locked(cache, key);
@@ -1240,7 +1247,7 @@ static void _cache_remove_expired(Cache* cache) {
 // Get a NetConfig associated with a network, or nullptr if not found.
 static NetConfig* find_netconfig_locked(unsigned netid) REQUIRES(cache_mutex);
 
-ResolvCacheStatus resolv_cache_lookup(unsigned netid, span<const uint8_t> query,
+ResolvCacheStatus resolv_cache_lookup(unsigned netid, unsigned configId, span<const uint8_t> query,
                                       span<uint8_t> answer, int* answerlen, uint32_t flags) {
     // Skip cache lookup, return RESOLV_CACHE_NOTFOUND directly so that it is
     // possible to cache the answer of this query.
@@ -1266,7 +1273,7 @@ ResolvCacheStatus resolv_cache_lookup(unsigned netid, span<const uint8_t> query,
     /* lookup cache */
     std::unique_lock lock(cache_mutex);
     android::base::ScopedLockAssertion assume_lock(cache_mutex);
-    Cache* cache = find_named_cache_locked(netid);
+    Cache* cache = find_named_cache_locked(netid, configId);
     if (cache == nullptr) {
         return RESOLV_CACHE_UNSUPPORTED;
     }
@@ -1288,12 +1295,13 @@ ResolvCacheStatus resolv_cache_lookup(unsigned netid, span<const uint8_t> query,
         // wait until (1) timeout OR
         //            (2) cv is notified AND no pending request matching the |key|
         // (cv notifier should delete pending request before sending notification.)
-        const bool ret = cv.wait_for(lock, std::chrono::seconds(PENDING_REQUEST_TIMEOUT),
-                                [netid, &cache, &key]() REQUIRES(cache_mutex) {
-                                    // Must update cache as it could have been deleted
-                                    cache = find_named_cache_locked(netid);
-                                    return !cache_has_pending_request_locked(cache, &key, false);
-                                });
+        const bool ret =
+                cv.wait_for(lock, std::chrono::seconds(PENDING_REQUEST_TIMEOUT),
+                            [netid, configId, &cache, &key]() REQUIRES(cache_mutex) {
+                                // Must update cache as it could have been deleted
+                                cache = find_named_cache_locked(netid, configId);
+                                return !cache_has_pending_request_locked(cache, &key, false);
+                            });
         if (!cache) {
             return RESOLV_CACHE_NOTFOUND;
         }
@@ -1339,7 +1347,8 @@ ResolvCacheStatus resolv_cache_lookup(unsigned netid, span<const uint8_t> query,
     return RESOLV_CACHE_FOUND;
 }
 
-int resolv_cache_add(unsigned netid, span<const uint8_t> query, span<const uint8_t> answer) {
+int resolv_cache_add(unsigned netid, unsigned configId, span<const uint8_t> query,
+                     span<const uint8_t> answer) {
     Entry key[1];
     Entry* e;
     Entry** lookup;
@@ -1355,7 +1364,7 @@ int resolv_cache_add(unsigned netid, span<const uint8_t> query, span<const uint8
 
     std::lock_guard guard(cache_mutex);
 
-    cache = find_named_cache_locked(netid);
+    cache = find_named_cache_locked(netid, configId);
     if (cache == nullptr) {
         return -ENONET;
     }
@@ -1400,6 +1409,7 @@ int resolv_cache_add(unsigned netid, span<const uint8_t> query, span<const uint8
     return 0;
 }
 
+// TODO: Remove this function since there is no caller.
 bool resolv_gethostbyaddr_from_cache(unsigned netid, char domain_name[], size_t domain_name_size,
                                      const char* ip_address, int af) {
     if (domain_name_size > NS_MAXDNAME) {
@@ -1426,7 +1436,8 @@ bool resolv_gethostbyaddr_from_cache(unsigned netid, char domain_name[], size_t 
 
     std::lock_guard guard(cache_mutex);
 
-    cache = find_named_cache_locked(netid);
+    // Only lookup the legacy config cache.
+    cache = find_named_cache_locked(netid, kLegacyConfigId);
     if (cache == nullptr) {
         return false;
     }
@@ -1512,6 +1523,36 @@ int resolv_create_cache_for_net(unsigned netid) {
     return 0;
 }
 
+int resolv_set_config_ids_for_net(unsigned netid, const std::vector<unsigned>& configIds) {
+    std::lock_guard guard(cache_mutex);
+    if (sNetConfigMap.find(netid) == sNetConfigMap.end()) {
+        LOG(ERROR) << __func__ << ": Cache is not created, netId: " << netid;
+        return -ENONET;
+    }
+
+    NetConfig* info = sNetConfigMap[netid].get();
+    std::unordered_set<unsigned> newConfigIds(configIds.begin(), configIds.end());
+
+    // Clear caches not in the list.
+    for (auto it = info->caches.begin(); it != info->caches.end();) {
+        unsigned id = it->first;
+        if (newConfigIds.find(id) == newConfigIds.end()) {
+            it = info->caches.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // Create caches for new configIds.
+    for (unsigned id : configIds) {
+        if (info->caches.find(id) == info->caches.end()) {
+            info->caches[id] = std::make_unique<Cache>();
+        }
+    }
+
+    return 0;
+}
+
 void resolv_delete_cache_for_net(unsigned netid) {
     std::lock_guard guard(cache_mutex);
     sNetConfigMap.erase(netid);
@@ -1524,10 +1565,13 @@ int resolv_flush_cache_for_net(unsigned netid) {
     if (netconfig == nullptr) {
         return -ENONET;
     }
-    netconfig->cache->flush();
 
-    // Also clear the NS statistics.
+    // Clear the NS statistics.
     res_cache_clear_stats_locked(netconfig);
+
+    for (auto& [configId, cache] : netconfig->caches) {
+        cache->flush();
+    }
     return 0;
 }
 
@@ -1541,9 +1585,13 @@ std::vector<unsigned> resolv_list_caches() {
     return result;
 }
 
-static Cache* find_named_cache_locked(unsigned netid) {
+static Cache* find_named_cache_locked(unsigned netid, unsigned configId) {
     NetConfig* info = find_netconfig_locked(netid);
-    if (info != nullptr) return info->cache.get();
+    if (info == nullptr) return nullptr;
+    auto it = info->caches.find(configId);
+    if (it != info->caches.end()) {
+        return it->second.get();
+    }
     return nullptr;
 }
 
@@ -1932,12 +1980,14 @@ void resolv_cache_add_resolver_stats_sample(unsigned netid, int revision_id,
     }
 }
 
+// TODO: Remove it to has_net_config.
 bool has_named_cache(unsigned netid) {
     std::lock_guard guard(cache_mutex);
-    return find_named_cache_locked(netid) != nullptr;
+    return find_netconfig_locked(netid) != nullptr;
 }
 
-int resolv_cache_get_expiration(unsigned netid, span<const uint8_t> query, time_t* expiration) {
+int resolv_cache_get_expiration(unsigned netid, unsigned configId, span<const uint8_t> query,
+                                time_t* expiration) {
     Entry key;
     *expiration = -1;
 
@@ -1950,7 +2000,7 @@ int resolv_cache_get_expiration(unsigned netid, span<const uint8_t> query, time_
     // lookup cache.
     Cache* cache;
     std::lock_guard guard(cache_mutex);
-    if (cache = find_named_cache_locked(netid); cache == nullptr) {
+    if (cache = find_named_cache_locked(netid, configId); cache == nullptr) {
         LOG(WARNING) << __func__ << ": cache not created in the network " << netid;
         return -ENONET;
     }
@@ -2123,14 +2173,15 @@ void resolv_netconfig_dump(DumpWriter& dw, unsigned netid) {
     }
 }
 
-int resolv_get_max_cache_entries(unsigned netid) {
+int resolv_get_max_cache_entries(unsigned netid, unsigned configId) {
     std::lock_guard guard(cache_mutex);
-    NetConfig* info = find_netconfig_locked(netid);
-    if (!info) {
-        LOG(WARNING) << __func__ << ": NetConfig for netid " << netid << " not found";
+    Cache* cache = find_named_cache_locked(netid, configId);
+    if (!cache) {
+        LOG(WARNING) << __func__ << ": cache for netid " << netid << " configId " << configId
+                     << " not found";
         return -1;
     }
-    return info->cache->get_max_cache_entries();
+    return cache->get_max_cache_entries();
 }
 
 bool resolv_is_enforceDnsUid_enabled_network(unsigned netid) {
