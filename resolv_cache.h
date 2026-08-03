@@ -62,16 +62,18 @@ typedef enum {
     RESOLV_CACHE_SKIP         /* Don't do anything on cache */
 } ResolvCacheStatus;
 
-ResolvCacheStatus resolv_cache_lookup(unsigned netid, std::span<const uint8_t> query,
-                                      std::span<uint8_t> answer, int* answerlen, uint32_t flags);
+ResolvCacheStatus resolv_cache_lookup(unsigned netid, unsigned configId,
+                                      std::span<const uint8_t> query, std::span<uint8_t> answer,
+                                      int* answerlen, uint32_t flags);
 
 // add a (query,answer) to the cache. If the pair has been in the cache, no new entry will be added
 // in the cache.
-int resolv_cache_add(unsigned netid, std::span<const uint8_t> query,
+int resolv_cache_add(unsigned netid, unsigned configId, std::span<const uint8_t> query,
                      std::span<const uint8_t> answer);
 
 /* Notify the cache a request failed */
-void _resolv_cache_query_failed(unsigned netid, std::span<const uint8_t> query, uint32_t flags);
+void _resolv_cache_query_failed(unsigned netid, unsigned configId, std::span<const uint8_t> query,
+                                uint32_t flags);
 
 // Get a customized table for a given network.
 std::vector<std::string> getCustomizedTableByName(const size_t netid, const char* hostname);
@@ -86,9 +88,14 @@ int resolv_set_nameservers(const aidl::android::net::ResolverParamsParcel& param
 int resolv_set_options(unsigned netid, const aidl::android::net::ResolverOptionsParcel& options);
 
 // Creates the cache associated with the given network.
+// TODO: Rename it to resolve_create_net_config_for_net.
 int resolv_create_cache_for_net(unsigned netid);
 
+// Sets the active config IDs for a network, creating/deleting cache entries as needed.
+int resolv_set_config_ids_for_net(unsigned netid, const std::vector<unsigned>& configIds);
+
 // Deletes the cache associated with the given network.
+// TODO: Rename it to resolv_delete_net_config_and_cache_for_net.
 void resolv_delete_cache_for_net(unsigned netid);
 
 // Flushes the cache associated with the given network.
@@ -109,7 +116,8 @@ bool has_named_cache(unsigned netid);
 // For test only.
 // Get the expiration time of a cache entry. Return 0 on success; otherwise, an negative error is
 // returned if the expiration time can't be acquired.
-int resolv_cache_get_expiration(unsigned netid, std::span<const uint8_t> query, time_t* expiration);
+int resolv_cache_get_expiration(unsigned netid, unsigned configId, std::span<const uint8_t> query,
+                                time_t* expiration);
 
 // Set addresses to DnsStats for a given network.
 int resolv_stats_set_addrs(unsigned netid, unsigned configId, android::net::Protocol proto,
@@ -145,7 +153,7 @@ void resolv_netconfig_dump(android::netdutils::DumpWriter& dw, unsigned netid);
 
 // Get the maximum cache size of a network.
 // Return positive value on success, -1 on failure.
-int resolv_get_max_cache_entries(unsigned netid);
+int resolv_get_max_cache_entries(unsigned netid, unsigned configId);
 
 // Return true if the enforceDnsUid is enabled on the network.
 bool resolv_is_enforceDnsUid_enabled_network(unsigned netid);

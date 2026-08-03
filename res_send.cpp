@@ -505,7 +505,8 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
 
     int anslen = 0;
     Stopwatch cacheStopwatch;
-    ResolvCacheStatus cache_status = resolv_cache_lookup(statp->netid, msg, ans, &anslen, flags);
+    ResolvCacheStatus cache_status =
+            resolv_cache_lookup(statp->netid, kLegacyConfigId, msg, ans, &anslen, flags);
     const int32_t cacheLatencyUs = saturate_cast<int32_t>(cacheStopwatch.timeTakenUs());
     if (cache_status == RESOLV_CACHE_FOUND) {
         HEADER* hp = (HEADER*)(void*)ans.data();
@@ -526,7 +527,7 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
         // point trying. Tell the cache the query failed, or any retries and anyone else
         // asking the same question will block for PENDING_REQUEST_TIMEOUT seconds instead
         // of failing fast.
-        _resolv_cache_query_failed(statp->netid, msg, flags);
+        _resolv_cache_query_failed(statp->netid, kLegacyConfigId, msg, flags);
         LOG(DEBUG) << __func__ << ": no nameserver";
         // TODO: Remove errno once callers stop using it
         errno = ESRCH;
@@ -543,12 +544,12 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
             LOG(DEBUG) << __func__ << ": got answer from Private DNS";
             res_pquery(ans.first(resplen));
             if (cache_status == RESOLV_CACHE_NOTFOUND) {
-                resolv_cache_add(statp->netid, msg, ans.first(resplen));
+                resolv_cache_add(statp->netid, kLegacyConfigId, msg, ans.first(resplen));
             }
             return resplen;
         }
         if (!fallback) {
-            _resolv_cache_query_failed(statp->netid, msg, flags);
+            _resolv_cache_query_failed(statp->netid, kLegacyConfigId, msg, flags);
             LOG(DEBUG) << __func__ << ": private DNS failed";
             return -ETIMEDOUT;
         }
@@ -695,7 +696,7 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
                 continue;
             }
             if (resplen < 0) {
-                _resolv_cache_query_failed(statp->netid, msg, flags);
+                _resolv_cache_query_failed(statp->netid, kLegacyConfigId, msg, flags);
                 statp->closeSockets();
                 return -terrno;
             }
@@ -713,7 +714,8 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
             res_pquery(ans.first(resplen));
 
             if (cache_status == RESOLV_CACHE_NOTFOUND) {
-                resolv_cache_add(statp->netid, msg, std::span(ans.data(), resplen));
+                resolv_cache_add(statp->netid, kLegacyConfigId, msg,
+                                 std::span(ans.data(), resplen));
             }
             statp->closeSockets();
             return (resplen);
@@ -740,7 +742,7 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
                    : gotsomewhere ? ETIMEDOUT /* no answer obtained */
                                   : ECONNREFUSED /* no nameservers found */;
 
-    _resolv_cache_query_failed(statp->netid, msg, flags);
+    _resolv_cache_query_failed(statp->netid, kLegacyConfigId, msg, flags);
     return -terrno;
 }
 
