@@ -169,7 +169,7 @@ class PrivateDnsConfigurationTest : public NetNativeTestBase,
     }
 
     bool checkPrivateDnsStatus(PrivateDnsMode mode) {
-        const PrivateDnsStatus status = mPdc.getStatus(mNetId);
+        const PrivateDnsStatus status = mPdc.getStatus(mNetId, kLegacyConfigId);
         if (status.mode != mode) return false;
 
         std::map<std::string, Validation> serverStateMap;
@@ -179,8 +179,9 @@ class PrivateDnsConfigurationTest : public NetNativeTestBase,
         return (serverStateMap == mObserver.getServerStateMap());
     }
 
-    bool hasPrivateDnsServer(const ServerIdentity& identity, unsigned netId) {
-        return mPdc.getDotServer(identity, netId).ok();
+    bool hasPrivateDnsServer(const ServerIdentity& identity, unsigned netId,
+                             unsigned configId = kLegacyConfigId) {
+        return mPdc.getDotServer(identity, netId, configId).ok();
     }
 
     std::vector<aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel>
@@ -313,7 +314,8 @@ TEST_P(PrivateDnsConfigurationTest, Revalidation_Opportunistic) {
         backend.startServer();
     });
     backend.stopServer();
-    EXPECT_TRUE(mPdc.requestDotValidation(mNetId, ServerIdentity(server), kMark).ok());
+    EXPECT_TRUE(
+            mPdc.requestDotValidation(mNetId, kLegacyConfigId, ServerIdentity(server), kMark).ok());
 
     t.join();
     expectPrivateDnsStatus(PrivateDnsMode::OPPORTUNISTIC);
@@ -395,7 +397,7 @@ TEST_P(PrivateDnsConfigurationTest, NoValidation) {
     // function calls in the end of the test.
 
     const auto expectStatus = [&]() {
-        const PrivateDnsStatus status = mPdc.getStatus(mNetId);
+        const PrivateDnsStatus status = mPdc.getStatus(mNetId, kLegacyConfigId);
         EXPECT_EQ(status.mode, PrivateDnsMode::OFF);
         EXPECT_THAT(status.dotServersMap, testing::IsEmpty());
     };
@@ -458,18 +460,18 @@ TEST_P(PrivateDnsConfigurationTest, RequestValidation) {
             EXPECT_CALL(mObserver,
                         onValidationStateUpdate(kServer1, Validation::in_process, mNetId));
             EXPECT_CALL(mObserver, onValidationStateUpdate(kServer1, Validation::success, mNetId));
-            EXPECT_TRUE(mPdc.requestDotValidation(mNetId, identity, kMark).ok());
+            EXPECT_TRUE(mPdc.requestDotValidation(mNetId, kLegacyConfigId, identity, kMark).ok());
         } else if (config == "IN_PROGRESS") {
             EXPECT_CALL(mObserver, onValidationStateUpdate(kServer1, Validation::success, mNetId));
-            EXPECT_FALSE(mPdc.requestDotValidation(mNetId, identity, kMark).ok());
+            EXPECT_FALSE(mPdc.requestDotValidation(mNetId, kLegacyConfigId, identity, kMark).ok());
         } else if (config == "FAIL") {
-            EXPECT_FALSE(mPdc.requestDotValidation(mNetId, identity, kMark).ok());
+            EXPECT_FALSE(mPdc.requestDotValidation(mNetId, kLegacyConfigId, identity, kMark).ok());
         }
 
         // Resending the same request or requesting nonexistent servers are denied.
-        EXPECT_FALSE(mPdc.requestDotValidation(mNetId, identity, kMark).ok());
-        EXPECT_FALSE(mPdc.requestDotValidation(mNetId, identity, kMark + 1).ok());
-        EXPECT_FALSE(mPdc.requestDotValidation(mNetId + 1, identity, kMark).ok());
+        EXPECT_FALSE(mPdc.requestDotValidation(mNetId, kLegacyConfigId, identity, kMark).ok());
+        EXPECT_FALSE(mPdc.requestDotValidation(mNetId, kLegacyConfigId, identity, kMark + 1).ok());
+        EXPECT_FALSE(mPdc.requestDotValidation(mNetId + 1, kLegacyConfigId, identity, kMark).ok());
 
         // Reset the test state.
         backend.setDeferredResp(false);
@@ -521,7 +523,7 @@ TEST_P(PrivateDnsConfigurationTest, GetStatusForMetrics) {
     ASSERT_TRUE(PollForCondition([&]() { return mObserver.runningThreads == 0; }));
 
     // Get the metric before call clear().
-    NetworkDnsServerSupportReported event = mPdc.getStatusForMetrics(mNetId);
+    NetworkDnsServerSupportReported event = mPdc.getStatusForMetrics(mNetId, kLegacyConfigId);
     NetworkDnsServerSupportReported expectedEvent;
     // It's NT_UNKNOWN because this test didn't call resolv_set_nameservers() to set
     // the network type.
@@ -551,7 +553,7 @@ TEST_P(PrivateDnsConfigurationTest, GetStatusForMetrics) {
 
     // Get the metric after call clear().
     mPdc.clear(mNetId);
-    event = mPdc.getStatusForMetrics(mNetId);
+    event = mPdc.getStatusForMetrics(mNetId, kLegacyConfigId);
     expectedEvent.Clear();
     expectedEvent.set_network_type(NetworkType::NT_UNKNOWN);
     expectedEvent.set_private_dns_modes(PrivateDnsModes::PDM_UNKNOWN);

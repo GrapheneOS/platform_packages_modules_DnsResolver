@@ -1404,7 +1404,7 @@ static int res_private_dns_send(ResState* statp, const Slice query, const Slice 
     const unsigned netId = statp->netid;
 
     auto& privateDnsConfiguration = PrivateDnsConfiguration::getInstance();
-    PrivateDnsStatus privateDnsStatus = privateDnsConfiguration.getStatus(netId);
+    PrivateDnsStatus privateDnsStatus = privateDnsConfiguration.getStatus(netId, kLegacyConfigId);
     statp->event->set_private_dns_modes(convertEnumType(privateDnsStatus.mode));
 
     ssize_t result = -1;
@@ -1448,7 +1448,7 @@ static int res_private_dns_send(ResState* statp, const Slice query, const Slice 
                     // Calling getStatus() to merely check if there's any validated server seems
                     // wasteful. Consider adding a new method in PrivateDnsConfiguration for speed
                     // ups.
-                    privateDnsStatus = privateDnsConfiguration.getStatus(netId);
+                    privateDnsStatus = privateDnsConfiguration.getStatus(netId, kLegacyConfigId);
 
                     if (privateDnsStatus.hasValidatedDohServers()) {
                         result = res_doh_send(statp, query, answer, rcode);
@@ -1479,7 +1479,8 @@ ssize_t res_doh_send(ResState* statp, const Slice query, const Slice answer, int
     if (queryTimeout < 1000) {
         queryTimeout = 1000;
     }
-    ssize_t result = privateDnsConfiguration.dohQuery(netId, query, answer, queryTimeout);
+    ssize_t result =
+            privateDnsConfiguration.dohQuery(netId, kLegacyConfigId, query, answer, queryTimeout);
     LOG(INFO) << __func__ << ": Https query result: " << result << ", netid=" << netId;
 
     if (result == DOH_RESULT_CAN_NOT_SEND) return DOH_RESULT_CAN_NOT_SEND;
@@ -1498,7 +1499,7 @@ ssize_t res_doh_send(ResState* statp, const Slice query, const Slice answer, int
     span<const uint8_t> msg(query.base(), query.size());
     dnsQueryEvent->set_type(getQueryType(msg));
 
-    auto dohServerAddr = privateDnsConfiguration.getDohServer(netId);
+    auto dohServerAddr = privateDnsConfiguration.getDohServer(netId, kLegacyConfigId);
     if (dohServerAddr.has_value()) {
         resolv_stats_add(netId, kLegacyConfigId, dohServerAddr.value(), dnsQueryEvent);
     }

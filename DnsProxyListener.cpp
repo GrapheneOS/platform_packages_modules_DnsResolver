@@ -111,7 +111,9 @@ constexpr bool requestingUseLocalNameservers(unsigned flags) {
 }
 
 bool queryingViaTls(unsigned dns_netid) {
-    const auto privateDnsStatus = PrivateDnsConfiguration::getInstance().getStatus(dns_netid);
+    // TODO(b/507235686): Check all the configIds for the requested UID.
+    const auto privateDnsStatus =
+            PrivateDnsConfiguration::getInstance().getStatus(dns_netid, kLegacyConfigId);
     switch (privateDnsStatus.mode) {
         case PrivateDnsMode::OPPORTUNISTIC:
             return !privateDnsStatus.validatedServers().empty();
@@ -302,10 +304,10 @@ bool parseQuery(span<const uint8_t> msg, uint16_t* query_id, int* rr_type, std::
 
 // Note: Even if it returns PDM_OFF, it doesn't mean there's no DoT stats in the message
 // because Private DNS mode can change at any time.
-PrivateDnsModes getPrivateDnsModeForMetrics(uint32_t netId) {
+PrivateDnsModes getPrivateDnsModeForMetrics(uint32_t netId, unsigned configId) {
     // If the network `netId` doesn't exist, getStatus() sets the mode to PrivateDnsMode::OFF and
     // returns it. This is incorrect for the metrics. Consider returning PDM_UNKNOWN in such case.
-    return convertEnumType(PrivateDnsConfiguration::getInstance().getStatus(netId).mode);
+    return convertEnumType(PrivateDnsConfiguration::getInstance().getStatus(netId, configId).mode);
 }
 
 void initDnsEvent(NetworkDnsEventReported* event, const android_net_context& netContext) {
@@ -319,7 +321,9 @@ void initDnsEvent(NetworkDnsEventReported* event, const android_net_context& net
     //     resolv_res_nsend,res_nsend will do nothing special by the setting.
     event->set_hints_ai_flags(-1);
     event->set_res_nsend_flags(-1);
-    event->set_private_dns_modes(getPrivateDnsModeForMetrics(netContext.dns_netid));
+    // TODO(b/507235686): Check the private DNS mode for the requested UID.
+    event->set_private_dns_modes(
+            getPrivateDnsModeForMetrics(netContext.dns_netid, kLegacyConfigId));
 }
 
 // Return 0 if the event should not be logged.

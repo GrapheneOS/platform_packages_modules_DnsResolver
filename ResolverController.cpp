@@ -30,8 +30,8 @@
 #include "Dns64Configuration.h"
 #include "DnsResolver.h"
 #include "DnsTlsDispatcher.h"
-#include "PrivateDnsConfiguration.h"
 #include "PrivateDnsCommon.h"
+#include "PrivateDnsConfiguration.h"
 #include "ResolverEventReporter.h"
 #include "ResolverStats.h"
 #include "resolv_cache.h"
@@ -178,7 +178,10 @@ void ResolverController::destroyNetworkCache(unsigned netId) {
 
     // Report NetworkDnsServerSupportReported metrics before the cleanup.
     auto& privateDnsConfiguration = PrivateDnsConfiguration::getInstance();
-    NetworkDnsServerSupportReported event = privateDnsConfiguration.getStatusForMetrics(netId);
+    // TODO(b/507235686): Clean up all the configIds for the current network once
+    // multi-configuration is supported.
+    NetworkDnsServerSupportReported event =
+            privateDnsConfiguration.getStatusForMetrics(netId, kLegacyConfigId);
     const std::string str = event.servers().SerializeAsString();
     stats::BytesField bytesField{str.c_str(), str.size()};
     android::net::stats::stats_write(android::net::stats::NETWORK_DNS_SERVER_SUPPORT_REPORTED,
@@ -271,7 +274,9 @@ int ResolverController::getResolverInfo(int32_t netId, std::vector<std::string>*
     // Serialize the information for binder.
     ResolverStats::encodeAll(res_stats, stats);
 
-    const auto privateDnsStatus = PrivateDnsConfiguration::getInstance().getStatus(netId);
+    // TODO(b/507235686): Use the list of configIds once multi-user Private DNS is supported.
+    const auto privateDnsStatus =
+            PrivateDnsConfiguration::getInstance().getStatus(netId, kLegacyConfigId);
     for (const auto& [server, _] : privateDnsStatus.dotServersMap) {
         tlsServers->push_back(server.toIpString());
     }
@@ -389,7 +394,9 @@ void ResolverController::dump(DumpWriter& dw, unsigned netId) {
         }
 
         mDns64Configuration->dump(dw, netId);
-        const auto privateDnsStatus = PrivateDnsConfiguration::getInstance().getStatus(netId);
+        // TODO(b/507235686): Use the list of configIds once multi-user Private DNS is supported.
+        const auto privateDnsStatus =
+                PrivateDnsConfiguration::getInstance().getStatus(netId, kLegacyConfigId);
         dw.println("Private DNS mode: %s", getPrivateDnsModeString(privateDnsStatus.mode));
         if (privateDnsStatus.dotServersMap.size() == 0) {
             dw.println("No DoT servers configured");

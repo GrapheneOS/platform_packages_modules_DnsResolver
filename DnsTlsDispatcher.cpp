@@ -233,7 +233,8 @@ DnsTlsTransport::Response DnsTlsDispatcher::query(const DnsTlsServer& server, un
             // it anymore. Eventually, after IDLE_TIMEOUT, the xport will be destroyed, and
             // a new xport will be created.
             const auto result = PrivateDnsConfiguration::getInstance().requestDotValidation(
-                    server.netId, PrivateDnsConfiguration::ServerIdentity{server}, mark);
+                    server.netId, server.configId, PrivateDnsConfiguration::ServerIdentity{server},
+                    mark);
             LOG(WARNING) << "Requested validation for " << server.toString() << " with mark 0x"
                          << std::hex << mark << ", "
                          << (result.has_value() ? "succeeded"

@@ -128,55 +128,59 @@ class PrivateDnsConfiguration {
 
     void initDoh() EXCLUDES(mPrivateDnsLock);
 
-    PrivateDnsStatus getStatus(unsigned netId) const EXCLUDES(mPrivateDnsLock);
-    NetworkDnsServerSupportReported getStatusForMetrics(unsigned netId) const
+    PrivateDnsStatus getStatus(unsigned netId, unsigned configId) const EXCLUDES(mPrivateDnsLock);
+    NetworkDnsServerSupportReported getStatusForMetrics(unsigned netId, unsigned configId) const
             EXCLUDES(mPrivateDnsLock);
 
     void clear(unsigned netId) EXCLUDES(mPrivateDnsLock);
 
-    ssize_t dohQuery(unsigned netId, const netdutils::Slice query, const netdutils::Slice answer,
-                     uint64_t timeoutMs) EXCLUDES(mPrivateDnsLock);
+    ssize_t dohQuery(unsigned netId, unsigned configId, const netdutils::Slice query,
+                     const netdutils::Slice answer, uint64_t timeoutMs) EXCLUDES(mPrivateDnsLock);
 
     // Request the server to be revalidated on a connection tagged with |mark|.
     // Returns a Result to indicate if the request is accepted.
-    base::Result<void> requestDotValidation(unsigned netId, const ServerIdentity& identity,
-                                            uint32_t mark) EXCLUDES(mPrivateDnsLock);
+    base::Result<void> requestDotValidation(unsigned netId, unsigned configId,
+                                            const ServerIdentity& identity, uint32_t mark)
+            EXCLUDES(mPrivateDnsLock);
 
     void setObserver(PrivateDnsValidationObserver* observer);
 
     void dump(netdutils::DumpWriter& dw) const;
 
-    void onDohStatusUpdate(uint32_t netId, uint32_t configId, bool success, const char* ipAddr,
+    void onDohStatusUpdate(uint32_t netId, unsigned configId, bool success, const char* ipAddr,
                            const char* host) EXCLUDES(mPrivateDnsLock);
 
-    base::Result<netdutils::IPSockAddr> getDohServer(unsigned netId) const
+    base::Result<netdutils::IPSockAddr> getDohServer(unsigned netId, unsigned configId) const
             EXCLUDES(mPrivateDnsLock);
 
   private:
     PrivateDnsConfiguration() = default;
 
-    int setDot(int32_t netId, uint32_t mark, const std::vector<std::string>& servers,
-               const std::string& name, const std::string& caCert) REQUIRES(mPrivateDnsLock);
+    int setDot(int32_t netId, unsigned configId, uint32_t mark,
+               const std::vector<std::string>& servers, const std::string& name,
+               const std::string& caCert) REQUIRES(mPrivateDnsLock);
 
     void clearDot(int32_t netId) REQUIRES(mPrivateDnsLock);
+    void clearDot(int32_t netId, unsigned configId) REQUIRES(mPrivateDnsLock);
 
     // For testing.
-    base::Result<DnsTlsServer*> getDotServer(const ServerIdentity& identity, unsigned netId)
-            EXCLUDES(mPrivateDnsLock);
+    base::Result<DnsTlsServer*> getDotServer(const ServerIdentity& identity, unsigned netId,
+                                             unsigned configId) EXCLUDES(mPrivateDnsLock);
 
-    base::Result<DnsTlsServer*> getDotServerLocked(const ServerIdentity& identity, unsigned netId)
-            REQUIRES(mPrivateDnsLock);
+    base::Result<DnsTlsServer*> getDotServerLocked(const ServerIdentity& identity, unsigned netId,
+                                                   unsigned configId) REQUIRES(mPrivateDnsLock);
 
     // TODO: change the return type to Result<PrivateDnsStatus>.
-    PrivateDnsStatus getStatusLocked(unsigned netId) const REQUIRES(mPrivateDnsLock);
+    PrivateDnsStatus getStatusLocked(unsigned netId, unsigned configId) const
+            REQUIRES(mPrivateDnsLock);
 
     // Launchs a thread to run the validation for the DoT server |server| on the network |netId|.
     // |isRevalidation| is true if this call is due to a revalidation request.
-    void startDotValidation(const ServerIdentity& identity, unsigned netId, bool isRevalidation)
-            REQUIRES(mPrivateDnsLock);
+    void startDotValidation(const ServerIdentity& identity, unsigned netId, unsigned configId,
+                            bool isRevalidation) REQUIRES(mPrivateDnsLock);
 
-    bool recordDotValidation(const ServerIdentity& identity, unsigned netId, bool success,
-                             bool isRevalidation) EXCLUDES(mPrivateDnsLock);
+    bool recordDotValidation(const ServerIdentity& identity, unsigned netId, unsigned configId,
+                             bool success, bool isRevalidation) EXCLUDES(mPrivateDnsLock);
 
     void sendPrivateDnsValidationEvent(const ServerIdentity& identity, unsigned netId,
                                        bool success) const REQUIRES(mPrivateDnsLock);
@@ -186,14 +190,16 @@ class PrivateDnsConfiguration {
     // thread running are marked as being Validation::in_process.
     bool needsValidation(const DnsTlsServer& server) const REQUIRES(mPrivateDnsLock);
 
-    void updateServerState(const ServerIdentity& identity, Validation state, uint32_t netId)
-            REQUIRES(mPrivateDnsLock);
+    void updateServerState(const ServerIdentity& identity, Validation state, uint32_t netId,
+                           unsigned configId) REQUIRES(mPrivateDnsLock);
 
     void initDohLocked() REQUIRES(mPrivateDnsLock);
-    int setDoh(int32_t netId, uint32_t mark, const std::vector<std::string>& servers,
-               const std::string& name, const std::string& caCert,
-               const std::optional<DohParamsParcel> dohParams) REQUIRES(mPrivateDnsLock);
+    int setDoh(int32_t netId, unsigned configId, uint32_t mark,
+               const std::vector<std::string>& servers, const std::string& name,
+               const std::string& caCert, const std::optional<DohParamsParcel> dohParams)
+            REQUIRES(mPrivateDnsLock);
     void clearDoh(unsigned netId) REQUIRES(mPrivateDnsLock);
+    void clearDoh(unsigned netId, unsigned configId) REQUIRES(mPrivateDnsLock);
 
     mutable std::mutex mPrivateDnsLock;
     std::map<unsigned, PrivateDnsMode> mPrivateDnsModes GUARDED_BY(mPrivateDnsLock);
@@ -201,18 +207,19 @@ class PrivateDnsConfiguration {
              std::vector<aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel>>
             mQueryParamsAssignments GUARDED_BY(mPrivateDnsLock);
 
-    // Contains all servers for a network, along with their current validation status.
+    // Contains all servers for a network and config, firstly keyed by netId, then configId, along
+    // with their current validation status.
     // In case a server is removed due to a configuration change, it remains in this map,
     // but is marked inactive.
     // Any pending validation threads will continue running because we have no way to cancel them.
-    std::map<unsigned, std::map<ServerIdentity, DnsTlsServer>> mDotTracker
+    std::map<unsigned, std::map<unsigned, std::map<ServerIdentity, DnsTlsServer>>> mDotTracker
             GUARDED_BY(mPrivateDnsLock);
 
     void notifyValidationStateUpdate(const netdutils::IPSockAddr& sockaddr, Validation validation,
                                      uint32_t netId) const REQUIRES(mPrivateDnsLock);
 
-    bool needReportEvent(uint32_t netId, ServerIdentity identity, bool success) const
-            REQUIRES(mPrivateDnsLock);
+    bool needReportEvent(uint32_t netId, unsigned configId, ServerIdentity identity,
+                         bool success) const REQUIRES(mPrivateDnsLock);
 
     // TODO: fix the reentrancy problem.
     PrivateDnsValidationObserver* mObserver GUARDED_BY(mPrivateDnsLock);
@@ -273,7 +280,8 @@ class PrivateDnsConfiguration {
     };
 
     // TODO: Move below DoH relevant stuff into Rust implementation.
-    std::map<unsigned, DohServer> mDohTracker GUARDED_BY(mPrivateDnsLock);
+    // The DoH servers for each network and config, firstly keyed by netId, then configId.
+    std::map<unsigned, std::map<unsigned, DohServer>> mDohTracker GUARDED_BY(mPrivateDnsLock);
     std::array<DohProviderEntry, 5> mAvailableDoHProviders = {{
             {"Google",
              {"2001:4860:4860::8888", "2001:4860:4860::8844", "8.8.8.8", "8.8.4.4"},
@@ -316,9 +324,12 @@ class PrivateDnsConfiguration {
 
     // For the metrics. Store the current DNS server list in the same order as what is passed
     // in setResolverConfiguration().
+    // All of them are firstly keyed by netId, then configId if applicable.
     std::map<unsigned, std::vector<std::string>> mUnorderedDnsTracker GUARDED_BY(mPrivateDnsLock);
-    std::map<unsigned, std::vector<std::string>> mUnorderedDotTracker GUARDED_BY(mPrivateDnsLock);
-    std::map<unsigned, std::vector<std::string>> mUnorderedDohTracker GUARDED_BY(mPrivateDnsLock);
+    std::map<unsigned, std::map<unsigned, std::vector<std::string>>> mUnorderedDotTracker
+            GUARDED_BY(mPrivateDnsLock);
+    std::map<unsigned, std::map<unsigned, std::vector<std::string>>> mUnorderedDohTracker
+            GUARDED_BY(mPrivateDnsLock);
 
     struct RecordEntry {
         RecordEntry(uint32_t netId, const ServerIdentity& identity, Validation state)
