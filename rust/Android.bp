@@ -209,6 +209,10 @@ cc_defaults {
 rust_test {
     name: "resolvrs_unit_test",
     defaults: ["resolvrs_defaults"],
+    features: [
+        "dns_proxy",
+        "doh",
+    ],
     test_suites: ["general-tests"],
 
     rlibs: [
