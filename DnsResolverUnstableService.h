@@ -39,8 +39,6 @@ class DnsResolverUnstableService
             const std::vector<aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel>&
                     assignments) override;
 
-    static DnsResolverUnstableService& getInstance();
-
     std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback>
     getCallback();
 

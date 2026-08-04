@@ -64,12 +64,6 @@ namespace {
 
 }  // namespace
 
-DnsResolverUnstableService& DnsResolverUnstableService::getInstance() {
-    static std::shared_ptr<DnsResolverUnstableService> unstableService =
-            ::ndk::SharedRefBase::make<DnsResolverUnstableService>();
-    return *unstableService;
-}
-
 ScopedAStatus DnsResolverUnstableService::initialize(
         const std::shared_ptr<IDnsResolverUnstableCallback>& callback,
         const std::string& dohLibName, bool useNewDnsProxy) {
