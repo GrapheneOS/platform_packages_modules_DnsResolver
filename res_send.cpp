@@ -183,7 +183,7 @@ static int res_cleartext_dns_send(ResState* statp, unsigned configId, span<const
 static int res_private_dns_send(ResState*, unsigned configId, const Slice query, const Slice answer,
                                 int* rcode, bool* fallback);
 static int res_tls_send(const std::list<DnsTlsServer>& tlsServers, ResState*, const Slice query,
-                        const Slice answer, int* rcode, PrivateDnsMode mode);
+                        const Slice answer, int* rcode, bool hasFallback);
 static ssize_t res_doh_send(ResState*, unsigned configId, const Slice query, const Slice answer,
                             int* rcode);
 
@@ -1456,7 +1456,7 @@ static int res_private_dns_send(ResState* statp, unsigned configId, const Slice 
                 if (result != DOH_RESULT_CAN_NOT_SEND) return result;
             }
             return res_tls_send(privateDnsStatus.validatedServers(), statp, query, answer, rcode,
-                                privateDnsStatus.mode);
+                                /*hasFallback=*/true);
         }
         case PrivateDnsMode::STRICT: {
             *fallback = false;
@@ -1498,7 +1498,7 @@ static int res_private_dns_send(ResState* statp, unsigned configId, const Slice 
                 }
             }
             return res_tls_send(privateDnsStatus.validatedServers(), statp, query, answer, rcode,
-                                privateDnsStatus.mode);
+                                /*hasFallback=*/false);
         }
     }
     LOG(ERROR) << __func__ << ": unknown private DNS mode";
@@ -1544,48 +1544,31 @@ ssize_t res_doh_send(ResState* statp, unsigned configId, const Slice query, cons
 }
 
 int res_tls_send(const std::list<DnsTlsServer>& tlsServers, ResState* statp, const Slice query,
-                 const Slice answer, int* rcode, PrivateDnsMode mode) {
+                 const Slice answer, int* rcode, bool hasFallback) {
     if (tlsServers.empty()) return -1;
     LOG(DEBUG) << __func__ << ": performing query over TLS";
     const bool dotQuickFallback =
-            (mode == PrivateDnsMode::STRICT)
-                    ? 0
-                    : Experiments::getInstance()->getFlag("dot_quick_fallback", 1);
+            hasFallback ? Experiments::getInstance()->getFlag("dot_quick_fallback", 1) : false;
     int resplen = 0;
     const auto response = DnsTlsDispatcher::getInstance().query(tlsServers, statp, query, answer,
                                                                 &resplen, dotQuickFallback);
 
     LOG(INFO) << __func__ << ": TLS query result: " << static_cast<int>(response);
-    if (mode == PrivateDnsMode::OPPORTUNISTIC) {
-        // In opportunistic mode, handle falling back to cleartext in some
-        // cases (DNS shouldn't fail if a validated opportunistic mode server
-        // becomes unreachable for some reason).
-        switch (response) {
-            case DnsTlsTransport::Response::success:
-                *rcode = reinterpret_cast<HEADER*>(answer.base())->rcode;
-                return resplen;
-            // It's OPPORTUNISTIC mode,
-            // hence it's not required to do anything because it'll fallback to UDP.
-            case DnsTlsTransport::Response::network_error:
-            case DnsTlsTransport::Response::internal_error:
-            default:
-                return -1;
-        }
-    } else {
-        // Strict mode
-        switch (response) {
-            case DnsTlsTransport::Response::success:
-                *rcode = reinterpret_cast<HEADER*>(answer.base())->rcode;
-                return resplen;
-            case DnsTlsTransport::Response::network_error:
+    switch (response) {
+        case DnsTlsTransport::Response::success:
+            *rcode = reinterpret_cast<HEADER*>(answer.base())->rcode;
+            return resplen;
+        case DnsTlsTransport::Response::network_error:
+            if (!hasFallback) {
                 // This case happens when the query stored in DnsTlsTransport is expired since
                 // either 1) the query has been tried for 3 times but no response or 2) fail to
                 // establish the connection with the server.
                 *rcode = RCODE_TIMEOUT;
-                [[fallthrough]];
-            default:
-                return -1;
-        }
+            }
+            [[fallthrough]];
+        case DnsTlsTransport::Response::internal_error:
+        default:
+            return -1;
     }
 }
 
