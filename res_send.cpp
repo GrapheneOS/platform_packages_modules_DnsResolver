@@ -172,11 +172,21 @@ static int sock_eq(struct sockaddr*, struct sockaddr*);
 static int connect_with_timeout(int sock, const struct sockaddr* nsap, socklen_t salen,
                                 const struct timespec timeout);
 static int retrying_poll(const int sock, short events, const struct timespec* finish);
-static int res_private_dns_send(ResState*, const Slice query, const Slice answer, int* rcode,
-                                bool* fallback);
+static ResolvCacheStatus res_cache_lookup(ResState* statp, unsigned configId,
+                                          span<const uint8_t> msg, span<uint8_t> ans, int* rcode,
+                                          uint32_t flags, int* anslen);
+static int res_mdns_send(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* rcode);
+static int res_cleartext_dns_send(ResState* statp, unsigned configId, span<const uint8_t> msg,
+                                  span<uint8_t> ans, int* rcode, uint32_t flags,
+                                  std::chrono::milliseconds sleepTimeMs,
+                                  ResolvCacheStatus cache_status);
+static int res_private_dns_send(ResState*, unsigned configId, const Slice query, const Slice answer,
+                                int* rcode, bool* fallback);
 static int res_tls_send(const std::list<DnsTlsServer>& tlsServers, ResState*, const Slice query,
                         const Slice answer, int* rcode, PrivateDnsMode mode);
-static ssize_t res_doh_send(ResState*, const Slice query, const Slice answer, int* rcode);
+static ssize_t res_doh_send(ResState*, unsigned configId, const Slice query, const Slice answer,
+                            int* rcode);
+
 static int elapsedTimeInMs(const timespec& from);
 
 NsType getQueryType(span<const uint8_t> msg) {
@@ -471,55 +481,18 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
     }
     res_pquery(msg);
 
-    // TODO(b/394031336): Implement caching for mDNS.
-    // The DNS cache keys by netid, ignoring the interface queries get routed towards. This is fine
-    // for unicast DNS requests, where:
-    // 1. We always send a single query per type (i.e., even if a network has multiple interfaces,
-    // we will send a single A and AAAA query).
-    // 2. Results cannot be IPv6 link-local addresses
-    // It is not fine for mDNS, where both things can happen.
     if (isMdnsResolution(statp->flags)) {
-        // Use an impossible error code as default value.
-        int terrno = ETIME;
-        int resplen = 0;
-        *rcode = RCODE_INTERNAL_ERROR;
-        Stopwatch queryStopwatch;
-        IPSockAddr receivedMdnsAddr;
-        resplen = send_mdns(statp, msg, ans, &terrno, rcode, &receivedMdnsAddr);
-        DnsQueryEvent* mDnsQueryEvent = addDnsQueryEvent(statp->event);
-        mDnsQueryEvent->set_cache_hit(static_cast<CacheStatus>(RESOLV_CACHE_UNSUPPORTED));
-        mDnsQueryEvent->set_latency_micros(saturate_cast<int32_t>(queryStopwatch.timeTakenUs()));
-        mDnsQueryEvent->set_ip_version(ipFamilyToIPVersion(receivedMdnsAddr.family()));
-        mDnsQueryEvent->set_rcode(static_cast<NsRcode>(*rcode));
-        mDnsQueryEvent->set_protocol(PROTO_MDNS);
-        mDnsQueryEvent->set_type(getQueryType(msg));
-        mDnsQueryEvent->set_linux_errno(static_cast<LinuxErrno>(terrno));
-        resolv_stats_add(statp->netid, kCleartextConfigId, receivedMdnsAddr, mDnsQueryEvent);
-
+        int resplen = res_mdns_send(statp, msg, ans, rcode);
         if (resplen > 0) {
-            LOG(DEBUG) << __func__ << ": got answer from mDNS:";
-            res_pquery(ans.first(resplen));
             return resplen;
         }
     }
 
     int anslen = 0;
-    Stopwatch cacheStopwatch;
     ResolvCacheStatus cache_status =
-            resolv_cache_lookup(statp->netid, kLegacyConfigId, msg, ans, &anslen, flags);
-    const int32_t cacheLatencyUs = saturate_cast<int32_t>(cacheStopwatch.timeTakenUs());
+            res_cache_lookup(statp, kLegacyConfigId, msg, ans, rcode, flags, &anslen);
     if (cache_status == RESOLV_CACHE_FOUND) {
-        HEADER* hp = (HEADER*)(void*)ans.data();
-        *rcode = hp->rcode;
-        DnsQueryEvent* dnsQueryEvent = addDnsQueryEvent(statp->event);
-        dnsQueryEvent->set_latency_micros(cacheLatencyUs);
-        dnsQueryEvent->set_cache_hit(static_cast<CacheStatus>(cache_status));
-        dnsQueryEvent->set_type(getQueryType(msg));
         return anslen;
-    } else if (cache_status != RESOLV_CACHE_UNSUPPORTED) {
-        // had a cache miss for a known network, so populate the thread private
-        // data so the normal resolve path can do its thing
-        resolv_populate_res_for_net(statp);
     }
 
     if (statp->nameserverCount() == 0) {
@@ -537,9 +510,9 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
     // Private DNS
     if (!(statp->netcontext_flags & NET_CONTEXT_FLAG_USE_LOCAL_NAMESERVERS)) {
         bool fallback = false;
-        int resplen =
-                res_private_dns_send(statp, Slice(const_cast<uint8_t*>(msg.data()), msg.size()),
-                                     Slice(ans.data(), ans.size()), rcode, &fallback);
+        int resplen = res_private_dns_send(statp, kLegacyConfigId,
+                                           Slice(const_cast<uint8_t*>(msg.data()), msg.size()),
+                                           Slice(ans.data(), ans.size()), rcode, &fallback);
         if (resplen > 0) {
             LOG(DEBUG) << __func__ << ": got answer from Private DNS";
             res_pquery(ans.first(resplen));
@@ -555,6 +528,14 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
         }
     }
 
+    return res_cleartext_dns_send(statp, kLegacyConfigId, msg, ans, rcode, flags, sleepTimeMs,
+                                  cache_status);
+}
+
+static int res_cleartext_dns_send(ResState* statp, unsigned configId, span<const uint8_t> msg,
+                                  span<uint8_t> ans, int* rcode, uint32_t flags,
+                                  std::chrono::milliseconds sleepTimeMs,
+                                  ResolvCacheStatus cache_status) {
     // If parallel_lookup is enabled, it might be required to wait some time to avoid
     // gateways from dropping packets if queries are sent too close together.
     if (sleepTimeMs != 0ms) {
@@ -696,7 +677,7 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
                 continue;
             }
             if (resplen < 0) {
-                _resolv_cache_query_failed(statp->netid, kLegacyConfigId, msg, flags);
+                _resolv_cache_query_failed(statp->netid, configId, msg, flags);
                 statp->closeSockets();
                 return -terrno;
             }
@@ -714,8 +695,7 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
             res_pquery(ans.first(resplen));
 
             if (cache_status == RESOLV_CACHE_NOTFOUND) {
-                resolv_cache_add(statp->netid, kLegacyConfigId, msg,
-                                 std::span(ans.data(), resplen));
+                resolv_cache_add(statp->netid, configId, msg, std::span(ans.data(), resplen));
             }
             statp->closeSockets();
             return (resplen);
@@ -742,7 +722,7 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
                    : gotsomewhere ? ETIMEDOUT /* no answer obtained */
                                   : ECONNREFUSED /* no nameservers found */;
 
-    _resolv_cache_query_failed(statp->netid, kLegacyConfigId, msg, flags);
+    _resolv_cache_query_failed(statp->netid, configId, msg, flags);
     return -terrno;
 }
 
@@ -1399,12 +1379,68 @@ static int sock_eq(struct sockaddr* a, struct sockaddr* b) {
     }
 }
 
-static int res_private_dns_send(ResState* statp, const Slice query, const Slice answer, int* rcode,
-                                bool* fallback) {
-    const unsigned netId = statp->netid;
+static ResolvCacheStatus res_cache_lookup(ResState* statp, unsigned configId,
+                                          span<const uint8_t> msg, span<uint8_t> ans, int* rcode,
+                                          uint32_t flags, int* anslen) {
+    Stopwatch cacheStopwatch;
+    ResolvCacheStatus cache_status =
+            resolv_cache_lookup(statp->netid, configId, msg, ans, anslen, flags);
+    const int32_t cacheLatencyUs = saturate_cast<int32_t>(cacheStopwatch.timeTakenUs());
+    if (cache_status == RESOLV_CACHE_FOUND) {
+        HEADER* hp = (HEADER*)(void*)ans.data();
+        *rcode = hp->rcode;
+        DnsQueryEvent* dnsQueryEvent = addDnsQueryEvent(statp->event);
+        dnsQueryEvent->set_latency_micros(cacheLatencyUs);
+        dnsQueryEvent->set_cache_hit(static_cast<CacheStatus>(cache_status));
+        dnsQueryEvent->set_type(getQueryType(msg));
+    } else if (cache_status != RESOLV_CACHE_UNSUPPORTED) {
+        // had a cache miss for a known network, so populate the thread private
+        // data so the normal resolve path can do its thing
+        resolv_populate_res_for_net(statp);
+    }
+    return cache_status;
+}
 
+static int res_mdns_send(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans,
+                         int* rcode) {
+    // TODO(b/394031336): Implement caching for mDNS.
+    // The DNS cache keys by netid, ignoring the interface queries get routed towards. This is fine
+    // for unicast DNS requests, where:
+    // 1. We always send a single query per type (i.e., even if a network has multiple interfaces,
+    // we will send a single A and AAAA query).
+    // 2. Results cannot be IPv6 link-local addresses
+    // It is not fine for mDNS, where both things can happen.
+
+    // Use an impossible error code as default value.
+    int terrno = ETIME;
+    int resplen = 0;
+    *rcode = RCODE_INTERNAL_ERROR;
+    Stopwatch queryStopwatch;
+    IPSockAddr receivedMdnsAddr;
+    resplen = send_mdns(statp, msg, ans, &terrno, rcode, &receivedMdnsAddr);
+    DnsQueryEvent* mDnsQueryEvent = addDnsQueryEvent(statp->event);
+    mDnsQueryEvent->set_cache_hit(static_cast<CacheStatus>(RESOLV_CACHE_UNSUPPORTED));
+    mDnsQueryEvent->set_latency_micros(saturate_cast<int32_t>(queryStopwatch.timeTakenUs()));
+    mDnsQueryEvent->set_ip_version(ipFamilyToIPVersion(receivedMdnsAddr.family()));
+    mDnsQueryEvent->set_rcode(static_cast<NsRcode>(*rcode));
+    mDnsQueryEvent->set_protocol(PROTO_MDNS);
+    mDnsQueryEvent->set_type(getQueryType(msg));
+    mDnsQueryEvent->set_linux_errno(static_cast<LinuxErrno>(terrno));
+    resolv_stats_add(statp->netid, kCleartextConfigId, receivedMdnsAddr, mDnsQueryEvent);
+
+    if (resplen > 0) {
+        LOG(DEBUG) << __func__ << ": got answer from mDNS:";
+        res_pquery(ans.first(resplen));
+    }
+    return resplen;
+}
+
+static int res_private_dns_send(ResState* statp, unsigned configId, const Slice query,
+                                const Slice answer, int* rcode, bool* fallback) {
+    const unsigned netId = statp->netid;
     auto& privateDnsConfiguration = PrivateDnsConfiguration::getInstance();
-    PrivateDnsStatus privateDnsStatus = privateDnsConfiguration.getStatus(netId, kLegacyConfigId);
+
+    PrivateDnsStatus privateDnsStatus = privateDnsConfiguration.getStatus(netId, configId);
     statp->event->set_private_dns_modes(convertEnumType(privateDnsStatus.mode));
 
     ssize_t result = -1;
@@ -1416,7 +1452,7 @@ static int res_private_dns_send(ResState* statp, const Slice query, const Slice 
         case PrivateDnsMode::OPPORTUNISTIC: {
             *fallback = true;
             if (privateDnsStatus.hasValidatedDohServers()) {
-                result = res_doh_send(statp, query, answer, rcode);
+                result = res_doh_send(statp, configId, query, answer, rcode);
                 if (result != DOH_RESULT_CAN_NOT_SEND) return result;
             }
             return res_tls_send(privateDnsStatus.validatedServers(), statp, query, answer, rcode,
@@ -1425,7 +1461,7 @@ static int res_private_dns_send(ResState* statp, const Slice query, const Slice 
         case PrivateDnsMode::STRICT: {
             *fallback = false;
             if (privateDnsStatus.hasValidatedDohServers()) {
-                result = res_doh_send(statp, query, answer, rcode);
+                result = res_doh_send(statp, configId, query, answer, rcode);
                 if (result != DOH_RESULT_CAN_NOT_SEND) return result;
             }
             if (privateDnsStatus.validatedServers().empty()) {
@@ -1448,10 +1484,10 @@ static int res_private_dns_send(ResState* statp, const Slice query, const Slice 
                     // Calling getStatus() to merely check if there's any validated server seems
                     // wasteful. Consider adding a new method in PrivateDnsConfiguration for speed
                     // ups.
-                    privateDnsStatus = privateDnsConfiguration.getStatus(netId, kLegacyConfigId);
+                    privateDnsStatus = privateDnsConfiguration.getStatus(netId, configId);
 
                     if (privateDnsStatus.hasValidatedDohServers()) {
-                        result = res_doh_send(statp, query, answer, rcode);
+                        result = res_doh_send(statp, configId, query, answer, rcode);
                         if (result != DOH_RESULT_CAN_NOT_SEND) return result;
                     }
 
@@ -1469,7 +1505,8 @@ static int res_private_dns_send(ResState* statp, const Slice query, const Slice 
     return -1;
 }
 
-ssize_t res_doh_send(ResState* statp, const Slice query, const Slice answer, int* rcode) {
+ssize_t res_doh_send(ResState* statp, unsigned configId, const Slice query, const Slice answer,
+                     int* rcode) {
     auto& privateDnsConfiguration = PrivateDnsConfiguration::getInstance();
     const unsigned netId = statp->netid;
     LOG(DEBUG) << __func__ << ": performing query over Https";
@@ -1479,8 +1516,7 @@ ssize_t res_doh_send(ResState* statp, const Slice query, const Slice answer, int
     if (queryTimeout < 1000) {
         queryTimeout = 1000;
     }
-    ssize_t result =
-            privateDnsConfiguration.dohQuery(netId, kLegacyConfigId, query, answer, queryTimeout);
+    ssize_t result = privateDnsConfiguration.dohQuery(netId, configId, query, answer, queryTimeout);
     LOG(INFO) << __func__ << ": Https query result: " << result << ", netid=" << netId;
 
     if (result == DOH_RESULT_CAN_NOT_SEND) return DOH_RESULT_CAN_NOT_SEND;
@@ -1499,9 +1535,9 @@ ssize_t res_doh_send(ResState* statp, const Slice query, const Slice answer, int
     span<const uint8_t> msg(query.base(), query.size());
     dnsQueryEvent->set_type(getQueryType(msg));
 
-    auto dohServerAddr = privateDnsConfiguration.getDohServer(netId, kLegacyConfigId);
+    auto dohServerAddr = privateDnsConfiguration.getDohServer(netId, configId);
     if (dohServerAddr.has_value()) {
-        resolv_stats_add(netId, kLegacyConfigId, dohServerAddr.value(), dnsQueryEvent);
+        resolv_stats_add(netId, configId, dohServerAddr.value(), dnsQueryEvent);
     }
 
     return result;
