@@ -174,7 +174,8 @@ impl<T: NetworkContext> Driver<T> {
 
         sock.connect(&server_sock_addr.into()).context("failed to connect upstream socket")?;
 
-        let upstream_socket = UdpSocket::from_std(sock.into()).unwrap();
+        let upstream_socket = UdpSocket::from_std(sock.into())
+            .context("failed to convert std socket into tokio socket")?;
         let downstream_socket = self.downstream_udp_socket.clone();
         let query_task =
             UdpQueryTask::new(packet, upstream_socket, from, pktinfo, downstream_socket);

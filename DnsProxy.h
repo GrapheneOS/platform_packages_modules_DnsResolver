@@ -19,15 +19,17 @@
 #include <memory>
 #include <vector>
 
+#include "rust/cxx.h"
+
 namespace android {
 namespace net {
 namespace dns_proxy_ffi {
-// The DnsMarkCallback implementation must be thread-safe as it is passed
+// The GetDnsMarkCallback implementation must be thread-safe as it is passed
 // between threads, and may be concurrently accessed.
-using DnsMarkCallback = std::function<uint32_t(uint32_t netId, uint32_t uid)>;
-// The NameServersCallback implementation must be thread-safe as it is passed
+using GetDnsMarkCallback = std::function<uint32_t(uint32_t netId, uint32_t uid)>;
+// The GetNameServersCallback implementation must be thread-safe as it is passed
 // between threads, and may be concurrently accessed.
-using NameServersCallback =
+using GetNameServersCallback =
         std::function<std::unique_ptr<std::vector<std::string>>(uint32_t netId)>;
 
 struct OpaqueServer;
@@ -35,22 +37,18 @@ struct OpaqueServer;
 // Thread-safety: All access to OpaqueServer is completely thread-safe.
 class DnsProxy {
   public:
-    // Default constructor depending on DnsResolver global variables.
     DnsProxy();
-    DnsProxy(DnsMarkCallback&& dnsMarkCallback, NameServersCallback&& nameServersCallback);
-    ~DnsProxy();
-
     DnsProxy(DnsProxy const&) = delete;
     void operator=(DnsProxy const&) = delete;
 
-    int forceBind();
-    int forceUnbind();
-    bool canBind() const;
+    int enable();
+    int disable();
+    bool isProxyEnabled() const;
     int configureDnsForwarding(uint32_t ifindex, uint32_t netid, uint32_t uid);
     int stopDnsForwarding(uint32_t ifindex);
 
   private:
-    OpaqueServer* mServer;
+    rust::Box<OpaqueServer> mServer;
 };
 }  // namespace dns_proxy_ffi
 }  // namespace net

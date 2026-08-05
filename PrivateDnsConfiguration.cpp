@@ -28,6 +28,7 @@
 #include <sys/socket.h>
 
 #include "DnsTlsTransport.h"
+#include "PrivateDnsCommon.h"
 #include "ResolverEventReporter.h"
 #include "doh.h"
 #include "netd_resolv/resolv.h"
@@ -124,8 +125,8 @@ int PrivateDnsConfiguration::set(int32_t netId, uint32_t mark,
 
     std::lock_guard guard(mPrivateDnsLock);
     mUnorderedDnsTracker[netId] = unencryptedServers;
-    mUnorderedDotTracker[netId] = encryptedServers;
-    mUnorderedDohTracker[netId] = encryptedServers;
+    mUnorderedDotTracker[netId][kLegacyConfigId] = encryptedServers;
+    mUnorderedDohTracker[netId][kLegacyConfigId] = encryptedServers;
 
     if (!name.empty()) {
         mPrivateDnsModes[netId] = PrivateDnsMode::STRICT;
@@ -139,11 +140,11 @@ int PrivateDnsConfiguration::set(int32_t netId, uint32_t mark,
         // TODO: signal validation threads to stop.
     }
 
-    if (int n = setDot(netId, mark, encryptedServers, name, caCert); n != 0) {
+    if (int n = setDot(netId, kLegacyConfigId, mark, encryptedServers, name, caCert); n != 0) {
         return n;
     }
 
-    return setDoh(netId, mark, encryptedServers, name, caCert, dohParams);
+    return setDoh(netId, kLegacyConfigId, mark, encryptedServers, name, caCert, dohParams);
 }
 
 int PrivateDnsConfiguration::setQueryParamsAssignmentsForNetwork(
@@ -155,15 +156,14 @@ int PrivateDnsConfiguration::setQueryParamsAssignmentsForNetwork(
     return 0;
 }
 
-int PrivateDnsConfiguration::setDot(int32_t netId, uint32_t mark,
+int PrivateDnsConfiguration::setDot(int32_t netId, unsigned configId, uint32_t mark,
                                     const std::vector<std::string>& servers,
                                     const std::string& name, const std::string& caCert) {
     // Parse the list of servers that has been passed in
     std::map<ServerIdentity, DnsTlsServer> tmp;
     for (const auto& s : servers) {
         // The IP addresses are guaranteed to be valid.
-        // TODO: Use a real config ID when it's available.
-        DnsTlsServer server(IPAddress::forString(s), netId, /*configId=*/ 0);
+        DnsTlsServer server(IPAddress::forString(s), netId, configId);
         server.name = name;
         server.certificate = caCert;
         server.mark = mark;
@@ -171,7 +171,7 @@ int PrivateDnsConfiguration::setDot(int32_t netId, uint32_t mark,
     }
 
     // Create the tracker if it was not present
-    auto& tracker = mDotTracker[netId];
+    auto& tracker = mDotTracker[netId][configId];
 
     // Add the servers if not contained in tracker.
     for (const auto& [identity, server] : tmp) {
@@ -186,108 +186,135 @@ int PrivateDnsConfiguration::setDot(int32_t netId, uint32_t mark,
 
         // For simplicity, deem the validation result of inactive servers as unreliable.
         if (!server.active() && server.validationState() == Validation::success) {
-            updateServerState(identity, Validation::success_but_expired, netId);
+            updateServerState(identity, Validation::success_but_expired, netId, configId);
         }
 
         if (needsValidation(server)) {
-            updateServerState(identity, Validation::in_process, netId);
-            startDotValidation(identity, netId, false);
+            updateServerState(identity, Validation::in_process, netId, configId);
+            startDotValidation(identity, netId, configId, false);
         }
     }
 
-    return resolv_stats_set_addrs(netId, kLegacyConfigId, PROTO_DOT, servers, kDotPort);
+    return resolv_stats_set_addrs(netId, configId, PROTO_DOT, servers, kDotPort);
 }
 
 void PrivateDnsConfiguration::clearDot(int32_t netId) {
-    mDotTracker.erase(netId);
-    resolv_stats_remove(netId, kLegacyConfigId, PROTO_DOT);
+    if (auto it = mDotTracker.find(netId); it != mDotTracker.end()) {
+        for (const auto& [configId, _] : it->second) {
+            resolv_stats_remove(netId, configId, PROTO_DOT);
+        }
+        mDotTracker.erase(it);
+    }
 }
 
-PrivateDnsStatus PrivateDnsConfiguration::getStatus(unsigned netId) const {
+PrivateDnsStatus PrivateDnsConfiguration::getStatus(unsigned netId, unsigned configId) const {
     std::lock_guard guard(mPrivateDnsLock);
-    return getStatusLocked(netId);
+    return getStatusLocked(netId, configId);
 }
 
-PrivateDnsStatus PrivateDnsConfiguration::getStatusLocked(unsigned netId) const {
+PrivateDnsStatus PrivateDnsConfiguration::getStatusLocked(unsigned netId, unsigned configId) const {
     PrivateDnsStatus status{
             .mode = PrivateDnsMode::OFF,
             .dotServersMap = {},
             .dohServersMap = {},
     };
 
-    const auto mode = mPrivateDnsModes.find(netId);
-    if (mode == mPrivateDnsModes.end()) return status;
-    status.mode = mode->second;
+    // TODO(b/507235686): Support configId other than kLegacyConfigId.
+    if (configId == kLegacyConfigId) {
+        const auto modeIt = mPrivateDnsModes.find(netId);
+        if (modeIt == mPrivateDnsModes.end()) return status;
+        status.mode = modeIt->second;
+    }
 
     const auto netPair = mDotTracker.find(netId);
     if (netPair != mDotTracker.end()) {
-        for (const auto& [_, server] : netPair->second) {
-            if (server.active()) {
-                status.dotServersMap.emplace(server, server.validationState());
+        const auto configPair = netPair->second.find(configId);
+        if (configPair != netPair->second.end()) {
+            for (const auto& [_, server] : configPair->second) {
+                if (server.active()) {
+                    status.dotServersMap.emplace(server, server.validationState());
+                }
             }
         }
     }
 
     auto it = mDohTracker.find(netId);
     if (it != mDohTracker.end()) {
-        status.dohServersMap.emplace(IPSockAddr::toIPSockAddr(it->second.ipAddr, kDohPort),
-                                     DohServerInfo(it->second.httpsTemplate, it->second.status));
+        auto configPair = it->second.find(configId);
+        if (configPair != it->second.end()) {
+            status.dohServersMap.emplace(
+                    IPSockAddr::toIPSockAddr(configPair->second.ipAddr, kDohPort),
+                    DohServerInfo(configPair->second.httpsTemplate, configPair->second.status));
+        }
     }
 
     return status;
 }
 
-NetworkDnsServerSupportReported PrivateDnsConfiguration::getStatusForMetrics(unsigned netId) const {
+NetworkDnsServerSupportReported PrivateDnsConfiguration::getStatusForMetrics(
+        unsigned netId, unsigned configId) const {
     const auto networkType = resolv_get_network_types_for_net(netId);
     std::lock_guard guard(mPrivateDnsLock);
 
-    if (mPrivateDnsModes.find(netId) == mPrivateDnsModes.end()) {
-        // Return NetworkDnsServerSupportReported with private_dns_modes set to PDM_UNKNOWN.
-        return {};
+    // TODO(b/507235686): Support configId other than kLegacyConfigId.
+    if (configId == kLegacyConfigId) {
+        if (mPrivateDnsModes.find(netId) == mPrivateDnsModes.end()) {
+            // Return NetworkDnsServerSupportReported with private_dns_modes set to PDM_UNKNOWN.
+            return {};
+        }
     }
 
-    const PrivateDnsStatus status = getStatusLocked(netId);
+    const PrivateDnsStatus status = getStatusLocked(netId, configId);
     NetworkDnsServerSupportReported event = {};
     event.set_network_type(networkType);
     event.set_private_dns_modes(convertEnumType(status.mode));
 
-    if (const auto it = mUnorderedDnsTracker.find(netId); it != mUnorderedDnsTracker.end()) {
-        for (size_t i = 0; i < it->second.size(); i++) {
-            Server* server = event.mutable_servers()->add_server();
-            server->set_protocol(PROTO_UDP);
-            server->set_index(i);
-            server->set_validated(false);
+    // TODO(b/507235686): Support configId other than kLegacyConfigId.
+    if (configId == kLegacyConfigId) {
+        if (const auto netIt = mUnorderedDnsTracker.find(netId);
+            netIt != mUnorderedDnsTracker.end()) {
+            for (size_t i = 0; i < netIt->second.size(); i++) {
+                Server* server = event.mutable_servers()->add_server();
+                server->set_protocol(PROTO_UDP);
+                server->set_index(i);
+                server->set_validated(false);
+            }
         }
     }
 
-    if (const auto it = mUnorderedDotTracker.find(netId); it != mUnorderedDotTracker.end()) {
-        int index = 0;
-        const std::list<DnsTlsServer> validatedServers = status.validatedServers();
-        for (const std::string& s : it->second) {
-            const IPSockAddr target = IPSockAddr::toIPSockAddr(s, kDotPort);
-            bool validated =
-                    std::any_of(validatedServers.begin(), validatedServers.end(),
-                                [&target](DnsTlsServer server) { return server.addr() == target; });
-            Server* server = event.mutable_servers()->add_server();
-            server->set_protocol(PROTO_DOT);
-            server->set_index(index++);
-            server->set_validated(validated);
+    if (const auto netIt = mUnorderedDotTracker.find(netId); netIt != mUnorderedDotTracker.end()) {
+        if (const auto it = netIt->second.find(configId); it != netIt->second.end()) {
+            int index = 0;
+            const std::list<DnsTlsServer> validatedServers = status.validatedServers();
+            for (const std::string& s : it->second) {
+                const IPSockAddr target = IPSockAddr::toIPSockAddr(s, kDotPort);
+                bool validated = std::any_of(
+                        validatedServers.begin(), validatedServers.end(),
+                        [&target](DnsTlsServer server) { return server.addr() == target; });
+                Server* server = event.mutable_servers()->add_server();
+                server->set_protocol(PROTO_DOT);
+                server->set_index(index++);
+                server->set_validated(validated);
+            }
         }
     }
 
-    if (const auto it = mUnorderedDohTracker.find(netId); it != mUnorderedDohTracker.end()) {
-        int index = 0;
-        for (const std::string& s : it->second) {
-            const IPSockAddr target = IPSockAddr::toIPSockAddr(s, kDohPort);
-            bool validated = std::any_of(status.dohServersMap.begin(), status.dohServersMap.end(),
-                                         [&target](const auto& entry) {
-                                             return entry.first == target &&
-                                                    entry.second.status == Validation::success;
-                                         });
-            Server* server = event.mutable_servers()->add_server();
-            server->set_protocol(PROTO_DOH);
-            server->set_index(index++);
-            server->set_validated(validated);
+    if (const auto netIt = mUnorderedDohTracker.find(netId); netIt != mUnorderedDohTracker.end()) {
+        if (const auto it = netIt->second.find(configId); it != netIt->second.end()) {
+            int index = 0;
+            for (const std::string& s : it->second) {
+                const IPSockAddr target = IPSockAddr::toIPSockAddr(s, kDohPort);
+                bool validated =
+                        std::any_of(status.dohServersMap.begin(), status.dohServersMap.end(),
+                                    [&target](const auto& entry) {
+                                        return entry.first == target &&
+                                               entry.second.status == Validation::success;
+                                    });
+                Server* server = event.mutable_servers()->add_server();
+                server->set_protocol(PROTO_DOH);
+                server->set_index(index++);
+                server->set_validated(validated);
+            }
         }
     }
 
@@ -309,7 +336,7 @@ void PrivateDnsConfiguration::clear(unsigned netId) {
     mCv.notify_all();
 }
 
-base::Result<void> PrivateDnsConfiguration::requestDotValidation(unsigned netId,
+base::Result<void> PrivateDnsConfiguration::requestDotValidation(unsigned netId, unsigned configId,
                                                                  const ServerIdentity& identity,
                                                                  uint32_t mark) {
     std::lock_guard guard(mPrivateDnsLock);
@@ -318,13 +345,16 @@ base::Result<void> PrivateDnsConfiguration::requestDotValidation(unsigned netId,
     // won't be used until the validation passes. It's necessary and safe to run revalidation
     // when in private DNS opportunistic mode, because there's a fallback mechanics even if
     // all of the private DNS servers are in in_process state.
-    if (auto it = mPrivateDnsModes.find(netId); it == mPrivateDnsModes.end()) {
-        return Errorf("NetId not found in mPrivateDnsModes");
-    } else if (it->second != PrivateDnsMode::OPPORTUNISTIC) {
-        return Errorf("Private DNS setting is not opportunistic mode");
+    // TODO(b/507235686): Support configId other than kLegacyConfigId.
+    if (configId == kLegacyConfigId) {
+        if (auto it = mPrivateDnsModes.find(netId); it == mPrivateDnsModes.end()) {
+            return Errorf("NetId not found in mPrivateDnsModes");
+        } else if (it->second != PrivateDnsMode::OPPORTUNISTIC) {
+            return Errorf("Private DNS setting is not opportunistic mode");
+        }
     }
 
-    auto result = getDotServerLocked(identity, netId);
+    auto result = getDotServerLocked(identity, netId, configId);
     if (!result.has_value()) {
         return result.error();
     }
@@ -342,21 +372,21 @@ base::Result<void> PrivateDnsConfiguration::requestDotValidation(unsigned netId,
     // Validation should be associated with a mark gotten by system permission.
     if (target->validationMark() != mark) return Errorf("Socket mark mismatched");
 
-    updateServerState(identity, Validation::in_process, netId);
-    startDotValidation(identity, netId, true);
+    updateServerState(identity, Validation::in_process, netId, configId);
+    startDotValidation(identity, netId, configId, true);
     return {};
 }
 
 void PrivateDnsConfiguration::startDotValidation(const ServerIdentity& identity, unsigned netId,
-                                                 bool isRevalidation) {
+                                                 unsigned configId, bool isRevalidation) {
     // This ensures that the thread sends probe at least once in case
     // the server is removed before the thread starts running.
     // TODO: consider moving these code to the thread.
-    const auto result = getDotServerLocked(identity, netId);
+    const auto result = getDotServerLocked(identity, netId, configId);
     if (!result.has_value()) return;
     DnsTlsServer server = *result.value();
 
-    std::thread validate_thread([this, identity, server, netId, isRevalidation] {
+    std::thread validate_thread([this, identity, server, netId, configId, isRevalidation] {
         setThreadName(fmt::format("TlsVerify_{}", netId));
 
         // cat /proc/sys/net/ipv4/tcp_syn_retries yields "6".
@@ -384,7 +414,7 @@ void PrivateDnsConfiguration::startDotValidation(const ServerIdentity& identity,
                          << server.toString();
 
             const bool needs_reeval =
-                    this->recordDotValidation(identity, netId, success, isRevalidation);
+                    this->recordDotValidation(identity, netId, configId, success, isRevalidation);
 
             if (!needs_reeval || !backoff.hasNextTimeout()) {
                 break;
@@ -394,8 +424,12 @@ void PrivateDnsConfiguration::startDotValidation(const ServerIdentity& identity,
             // If the timeout expired and the predicate still evaluates to false, wait_for returns
             // false.
             if (mCv.wait_for(cvGuard, backoff.getNextTimeout(),
-                             [this, netId]() REQUIRES(mPrivateDnsLock) {
-                                 return mPrivateDnsModes.find(netId) == mPrivateDnsModes.end();
+                             [this, netId, configId]() REQUIRES(mPrivateDnsLock) {
+                                 // TODO(b/507235686): Support configId other than kLegacyConfigId.
+                                 if (configId == kLegacyConfigId) {
+                                     return mPrivateDnsModes.find(netId) == mPrivateDnsModes.end();
+                                 }
+                                 return true;
                              })) {
                 break;
             }
@@ -442,7 +476,8 @@ void PrivateDnsConfiguration::sendPrivateDnsValidationEvent(const ServerIdentity
 }
 
 bool PrivateDnsConfiguration::recordDotValidation(const ServerIdentity& identity, unsigned netId,
-                                                  bool success, bool isRevalidation) {
+                                                  unsigned configId, bool success,
+                                                  bool isRevalidation) {
     constexpr bool NEEDS_REEVALUATION = true;
     constexpr bool DONT_REEVALUATE = false;
 
@@ -455,20 +490,30 @@ bool PrivateDnsConfiguration::recordDotValidation(const ServerIdentity& identity
         return DONT_REEVALUATE;
     }
 
-    const auto mode = mPrivateDnsModes.find(netId);
-    if (mode == mPrivateDnsModes.end()) {
-        LOG(WARNING) << "netId " << netId << " has no private DNS validation mode";
+    auto configPair = netPair->second.find(configId);
+    if (configPair == netPair->second.end()) {
+        LOG(WARNING) << "configId " << configId << " was erased during private DNS validation";
         notifyValidationStateUpdate(identity.sockaddr, Validation::fail, netId);
         return DONT_REEVALUATE;
     }
 
     bool reevaluationStatus = NEEDS_REEVALUATION;
-    if (success || (mode->second == PrivateDnsMode::OFF) ||
-        (mode->second == PrivateDnsMode::OPPORTUNISTIC && !isRevalidation)) {
-        reevaluationStatus = DONT_REEVALUATE;
+    // TODO(b/507235686): Support configId other than kLegacyConfigId.
+    if (configId == kLegacyConfigId) {
+        const auto mode = mPrivateDnsModes.find(netId);
+        if (mode == mPrivateDnsModes.end()) {
+            LOG(WARNING) << "netId " << netId << " has no private DNS validation mode";
+            notifyValidationStateUpdate(identity.sockaddr, Validation::fail, netId);
+            return DONT_REEVALUATE;
+        }
+
+        if (success || (mode->second == PrivateDnsMode::OFF) ||
+            (mode->second == PrivateDnsMode::OPPORTUNISTIC && !isRevalidation)) {
+            reevaluationStatus = DONT_REEVALUATE;
+        }
     }
 
-    auto& tracker = netPair->second;
+    auto& tracker = configPair->second;
     auto serverPair = tracker.find(identity);
     if (serverPair == tracker.end()) {
         LOG(WARNING) << "Server " << identity.sockaddr.ip().toString()
@@ -483,19 +528,19 @@ bool PrivateDnsConfiguration::recordDotValidation(const ServerIdentity& identity
     }
 
     // Send private dns validation result to listeners.
-    if (needReportEvent(netId, identity, success)) {
+    if (needReportEvent(netId, configId, identity, success)) {
         sendPrivateDnsValidationEvent(identity, netId, success);
     }
 
     if (success) {
-        updateServerState(identity, Validation::success, netId);
+        updateServerState(identity, Validation::success, netId, configId);
     } else {
         // Validation failure is expected if a user is on a captive portal.
         // TODO: Trigger a second validation attempt after captive portal login
         // succeeds.
         const auto result = (reevaluationStatus == NEEDS_REEVALUATION) ? Validation::in_process
                                                                        : Validation::fail;
-        updateServerState(identity, result, netId);
+        updateServerState(identity, result, netId, configId);
     }
     LOG(WARNING) << "Validation " << (success ? "success" : "failed");
 
@@ -503,8 +548,8 @@ bool PrivateDnsConfiguration::recordDotValidation(const ServerIdentity& identity
 }
 
 void PrivateDnsConfiguration::updateServerState(const ServerIdentity& identity, Validation state,
-                                                uint32_t netId) {
-    const auto result = getDotServerLocked(identity, netId);
+                                                uint32_t netId, unsigned configId) {
+    const auto result = getDotServerLocked(identity, netId, configId);
     if (!result.has_value()) {
         notifyValidationStateUpdate(identity.sockaddr, Validation::fail, netId);
         return;
@@ -536,20 +581,26 @@ bool PrivateDnsConfiguration::needsValidation(const DnsTlsServer& server) const 
 }
 
 base::Result<DnsTlsServer*> PrivateDnsConfiguration::getDotServer(const ServerIdentity& identity,
-                                                                  unsigned netId) {
+                                                                  unsigned netId,
+                                                                  unsigned configId) {
     std::lock_guard guard(mPrivateDnsLock);
-    return getDotServerLocked(identity, netId);
+    return getDotServerLocked(identity, netId, configId);
 }
 
 base::Result<DnsTlsServer*> PrivateDnsConfiguration::getDotServerLocked(
-        const ServerIdentity& identity, unsigned netId) {
+        const ServerIdentity& identity, unsigned netId, unsigned configId) {
     auto netPair = mDotTracker.find(netId);
     if (netPair == mDotTracker.end()) {
         return Errorf("Failed to get private DNS: netId {} not found", netId);
     }
 
-    auto iter = netPair->second.find(identity);
-    if (iter == netPair->second.end()) {
+    auto configPair = netPair->second.find(configId);
+    if (configPair == netPair->second.end()) {
+        return Errorf("Failed to get private DNS: configId {} not found", configId);
+    }
+
+    auto iter = configPair->second.find(identity);
+    if (iter == configPair->second.end()) {
         return Errorf("Failed to get private DNS: server {{{}/{}}} not found",
                       identity.sockaddr.toString(), identity.provider);
     }
@@ -562,14 +613,18 @@ void PrivateDnsConfiguration::setObserver(PrivateDnsValidationObserver* observer
     mObserver = observer;
 }
 
-base::Result<netdutils::IPSockAddr> PrivateDnsConfiguration::getDohServer(unsigned netId) const {
+base::Result<netdutils::IPSockAddr> PrivateDnsConfiguration::getDohServer(unsigned netId,
+                                                                          unsigned configId) const {
     std::lock_guard guard(mPrivateDnsLock);
     auto it = mDohTracker.find(netId);
     if (it != mDohTracker.end()) {
-        return IPSockAddr::toIPSockAddr(it->second.ipAddr, kDohPort);
+        auto configPair = it->second.find(configId);
+        if (configPair != it->second.end()) {
+            return IPSockAddr::toIPSockAddr(configPair->second.ipAddr, kDohPort);
+        }
     }
 
-    return Errorf("Failed to get DoH Server: netId {} not found", netId);
+    return Errorf("Failed to get DoH Server: netId {} configId {} not found", netId, configId);
 }
 
 void PrivateDnsConfiguration::notifyValidationStateUpdate(const netdutils::IPSockAddr& sockaddr,
@@ -609,15 +664,16 @@ void PrivateDnsConfiguration::initDohLocked() {
             [](int32_t sock) { resolv_tag_socket(sock, AID_DNS, NET_CONTEXT_INVALID_PID); });
 }
 
-int PrivateDnsConfiguration::setDoh(int32_t netId, uint32_t mark,
+int PrivateDnsConfiguration::setDoh(int32_t netId, unsigned configId, uint32_t mark,
                                     const std::vector<std::string>& servers,
                                     const std::string& name, const std::string& caCert,
                                     const std::optional<DohParamsParcel> dohParams) {
     LOG(DEBUG) << "PrivateDnsConfiguration::setDoh(" << netId << ", 0x" << std::hex << mark
-               << std::dec << ", " << servers.size() << ", " << name << ")";
+               << std::dec << ", " << servers.size() << ", " << name << ", configId=" << configId
+               << ")";
 
     const NetworkType networkType = resolv_get_network_types_for_net(netId);
-    const PrivateDnsStatus status = getStatusLocked(netId);
+    const PrivateDnsStatus status = getStatusLocked(netId, configId);
 
     // Sort the input servers to prefer IPv6.
     const std::vector<std::string> sortedServers = sortServers(servers);
@@ -625,41 +681,59 @@ int PrivateDnsConfiguration::setDoh(int32_t netId, uint32_t mark,
     const auto& doh = makeDohServer(sortedServers, name, dohParams);
     if (!doh.has_value()) {
         LOG(INFO) << __func__ << ": No suitable DoH server found";
-        clearDoh(netId);
+        clearDoh(netId, configId);
         return 0;
     }
 
     initDohLocked();
 
     auto it = mDohTracker.find(netId);
-    // Skip if the same server already exists and its status == success.
-    if (it != mDohTracker.end() && it->second == doh.value() &&
-        it->second.status == Validation::success) {
-        return 0;
+    if (it != mDohTracker.end()) {
+        auto configIt = it->second.find(configId);
+        if (configIt != it->second.end() && configIt->second == doh.value() &&
+            configIt->second.status == Validation::success) {
+            return 0;
+        }
     }
-    const auto& [dohIt, _] = mDohTracker.insert_or_assign(netId, doh.value());
-    const auto& dohId = dohIt->second;
+    mDohTracker[netId][configId] = doh.value();
+    const auto& dohId = mDohTracker[netId][configId];
 
     RecordEntry record(netId, {IPSockAddr::toIPSockAddr(dohId.ipAddr, kDohPort), name},
                        dohId.status);
     mPrivateDnsLog.push(std::move(record));
     LOG(INFO) << __func__ << ": Upgrading server to DoH: " << name;
-    resolv_stats_set_addrs(netId, kLegacyConfigId, PROTO_DOH, {dohId.ipAddr}, kDohPort);
+    resolv_stats_set_addrs(netId, configId, PROTO_DOH, {dohId.ipAddr}, kDohPort);
 
     const FeatureFlags flags = makeDohFeatureFlags();
     LOG(DEBUG) << __func__ << ": " << toString(flags);
 
     const PrivateDnsModes privateDnsMode = convertEnumType(status.mode);
-    return doh_server_new(mDohDispatcher, netId, kLegacyConfigId, dohId.httpsTemplate.c_str(),
-                         dohId.host.c_str(), dohId.ipAddr.c_str(), mark, caCert.c_str(), &flags,
-                         networkType, privateDnsMode);
+    return doh_server_new(mDohDispatcher, netId, configId, dohId.httpsTemplate.c_str(),
+                          dohId.host.c_str(), dohId.ipAddr.c_str(), mark, caCert.c_str(), &flags,
+                          networkType, privateDnsMode);
+}
+
+void PrivateDnsConfiguration::clearDoh(unsigned netId, unsigned configId) {
+    LOG(DEBUG) << "PrivateDnsConfiguration::clearDoh (" << netId << ", " << configId << ")";
+    if (mDohDispatcher != nullptr) doh_server_delete(mDohDispatcher, netId, configId);
+    if (auto it = mDohTracker.find(netId); it != mDohTracker.end()) {
+        it->second.erase(configId);
+        if (it->second.empty()) {
+            mDohTracker.erase(it);
+        }
+    }
+    resolv_stats_remove(netId, configId, PROTO_DOH);
 }
 
 void PrivateDnsConfiguration::clearDoh(unsigned netId) {
     LOG(DEBUG) << "PrivateDnsConfiguration::clearDoh (" << netId << ")";
-    if (mDohDispatcher != nullptr) doh_server_delete(mDohDispatcher, netId, kLegacyConfigId);
-    mDohTracker.erase(netId);
-    resolv_stats_remove(netId, kLegacyConfigId, PROTO_DOH);
+    if (auto it = mDohTracker.find(netId); it != mDohTracker.end()) {
+        for (const auto& [configId, _] : it->second) {
+            if (mDohDispatcher != nullptr) doh_server_delete(mDohDispatcher, netId, configId);
+            resolv_stats_remove(netId, configId, PROTO_DOH);
+        }
+        mDohTracker.erase(it);
+    }
 }
 
 base::Result<PrivateDnsConfiguration::DohServer> PrivateDnsConfiguration::makeDohServer(
@@ -697,33 +771,39 @@ base::Result<PrivateDnsConfiguration::DohServer> PrivateDnsConfiguration::makeDo
     return Errorf("Cannot make a DohServer from current DNS configuration");
 }
 
-ssize_t PrivateDnsConfiguration::dohQuery(unsigned netId, const Slice query, const Slice answer,
-                                          uint64_t timeoutMs) {
+ssize_t PrivateDnsConfiguration::dohQuery(unsigned netId, unsigned configId, const Slice query,
+                                          const Slice answer, uint64_t timeoutMs) {
     {
         std::lock_guard guard(mPrivateDnsLock);
         // It's safe because mDohDispatcher won't be deleted after initializing.
         if (mDohDispatcher == nullptr) return DOH_RESULT_CAN_NOT_SEND;
     }
-    return doh_query(mDohDispatcher, netId, kLegacyConfigId, query.base(), query.size(),
-                     answer.base(), answer.size(), timeoutMs);
+    return doh_query(mDohDispatcher, netId, configId, query.base(), query.size(), answer.base(),
+                     answer.size(), timeoutMs);
 }
 
-void PrivateDnsConfiguration::onDohStatusUpdate(uint32_t netId, uint32_t configId, bool success,
+void PrivateDnsConfiguration::onDohStatusUpdate(uint32_t netId, unsigned configId, bool success,
                                                 const char* ipAddr, const char* host) {
     LOG(INFO) << __func__ << ": " << netId << ", " << configId << ", " << success << ", " << ipAddr
-            << ", " << host;
+              << ", " << host;
     std::lock_guard guard(mPrivateDnsLock);
     // Update the server status.
     auto it = mDohTracker.find(netId);
-    if (it == mDohTracker.end() || (it->second.ipAddr != ipAddr && it->second.host != host)) {
-        LOG(WARNING) << __func__ << ": Obsolete event";
+    if (it == mDohTracker.end()) {
+        LOG(WARNING) << __func__ << ": Obsolete event (netId not found)";
+        return;
+    }
+    auto configIt = it->second.find(configId);
+    if (configIt == it->second.end() ||
+        (configIt->second.ipAddr != ipAddr && configIt->second.host != host)) {
+        LOG(WARNING) << __func__ << ": Obsolete event (configId not found or server mismatch)";
         return;
     }
     Validation status = success ? Validation::success : Validation::fail;
-    it->second.status = status;
+    configIt->second.status = status;
     // Send the events to registered listeners.
     const ServerIdentity identity = {IPSockAddr::toIPSockAddr(ipAddr, kDohPort), host};
-    if (needReportEvent(netId, identity, success)) {
+    if (needReportEvent(netId, configId, identity, success)) {
         sendPrivateDnsValidationEvent(identity, netId, success);
     }
     // Add log.
@@ -731,8 +811,8 @@ void PrivateDnsConfiguration::onDohStatusUpdate(uint32_t netId, uint32_t configI
     mPrivateDnsLog.push(std::move(record));
 }
 
-bool PrivateDnsConfiguration::needReportEvent(uint32_t netId, ServerIdentity identity,
-                                              bool success) const {
+bool PrivateDnsConfiguration::needReportEvent(uint32_t netId, unsigned configId,
+                                              ServerIdentity identity, bool success) const {
     // If the result is success, no concern to report the events.
     if (success) return true;
     // If the result is failure, check another transport's status to determine if we should report
@@ -742,7 +822,9 @@ bool PrivateDnsConfiguration::needReportEvent(uint32_t netId, ServerIdentity ide
         case kDohPort: {
             auto netPair = mDotTracker.find(netId);
             if (netPair == mDotTracker.end()) return true;
-            for (const auto& [id, server] : netPair->second) {
+            auto configPair = netPair->second.find(configId);
+            if (configPair == netPair->second.end()) return true;
+            for (const auto& [id, server] : configPair->second) {
                 if ((identity.sockaddr.ip() == id.sockaddr.ip()) &&
                     (identity.sockaddr.port() != id.sockaddr.port()) &&
                     (server.validationState() == Validation::success)) {
@@ -758,11 +840,13 @@ bool PrivateDnsConfiguration::needReportEvent(uint32_t netId, ServerIdentity ide
         case kDotPort: {
             auto it = mDohTracker.find(netId);
             if (it == mDohTracker.end()) return true;
-            if (identity.sockaddr.ip().toString() == it->second.ipAddr &&
+            auto configPair = it->second.find(configId);
+            if (configPair == it->second.end()) return true;
+            if (identity.sockaddr.ip().toString() == configPair->second.ipAddr &&
                 // Note that the event will still be reported if the DoT server is upgraded via
                 // opportunistic mode without a provider name.
-                identity.provider == it->second.host &&
-                it->second.status == Validation::success) {
+                identity.provider == configPair->second.host &&
+                configPair->second.status == Validation::success) {
                 LOG(DEBUG) << __func__
                            << ": Skip reporting DoT validation failure event, server addr: "
                            << identity.sockaddr.ip().toString();

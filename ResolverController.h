@@ -17,17 +17,13 @@
 #ifndef _RESOLVER_CONTROLLER_H_
 #define _RESOLVER_CONTROLLER_H_
 
-#include <list>
-#include <set>
 #include <vector>
 
 #include <aidl/android/net/ResolverParamsParcel.h>
 #include <aidl/android/net/resolv/unstable/QueryParamsAssignmentParcel.h>
 #include "Dns64Configuration.h"
 #include "DnsProxy.h"
-#include "netd_resolv/resolv.h"
 #include "netdutils/DumpWriter.h"
-#include "netdutils/Lazy.h"
 
 struct res_params;
 
@@ -71,14 +67,14 @@ class ResolverController {
     // Return the current NAT64 prefix network, regardless of how it was discovered.
     int getPrefix64(unsigned netId, netdutils::IPPrefix* prefix);
 
-    // Ensure that the proxy server is bound to port 53.
-    int forceBindProxy();
+    // Attempt to start the proxy server, potentially binding to port 53.
+    int enableProxy();
 
-    // Ensure that the proxy server is unbound from port 53.
-    int forceUnbindProxy();
+    // Stop the proxy server, ensuring that it's unbound from port 53.
+    int disableProxyForTest();
 
-    // Check whether the forwarding proxy can be bound to port 53.
-    bool canBindProxy() const;
+    // Returns true if enableProxy() has been called, and disableProxyForTest() has not been called.
+    bool isProxyEnabled() const;
 
     // Configure forwarding of dns packets from downstream ifindex to upstream {netid, uid}.
     int configureDnsForwarding(uint32_t ifindex, uint32_t netid, uint32_t uid);
@@ -90,7 +86,7 @@ class ResolverController {
 
   private:
     std::shared_ptr<Dns64Configuration> mDns64Configuration;
-    netdutils::Lazy<dns_proxy_ffi::DnsProxy> mDnsProxy;
+    dns_proxy_ffi::DnsProxy mDnsProxy;
 };
 }  // namespace net
 }  // namespace android

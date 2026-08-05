@@ -21,11 +21,11 @@ namespace android {
 namespace net {
 namespace dns_proxy_ffi {
 
-uint32_t get_dns_mark(const DnsMarkCallback& callback, uint32_t netId, uint32_t uid) {
+uint32_t get_dns_mark(const GetDnsMarkCallback& callback, uint32_t netId, uint32_t uid) {
     return callback(netId, uid);
 }
 
-std::unique_ptr<std::vector<std::string>> get_name_servers(const NameServersCallback& callback,
+std::unique_ptr<std::vector<std::string>> get_name_servers(const GetNameServersCallback& callback,
                                                            uint32_t netId) {
     return callback(netId);
 }

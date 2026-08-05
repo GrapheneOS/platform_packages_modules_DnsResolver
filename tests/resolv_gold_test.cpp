@@ -136,7 +136,8 @@ class TestBase : public NetNativeTestBase {
         android::base::Timer t;
         while (t.duration() < timeoutMs) {
             const auto& validatedServers =
-                    privateDnsConfiguration.getStatus(TEST_NETID).validatedServers();
+                    privateDnsConfiguration.getStatus(TEST_NETID, kLegacyConfigId)
+                            .validatedServers();
             for (const auto& server : validatedServers) {
                 if (serverAddr == ToString(&server.ss)) return true;
             }

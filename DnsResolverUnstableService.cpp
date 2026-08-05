@@ -18,8 +18,10 @@
 
 #include "DnsResolverUnstableService.h"
 
+#include <android-base/logging.h>
 #include <android/binder_process.h>
 #include <private/android_filesystem_config.h>
+#include <string.h>
 
 #include "DnsResolver.h"
 #include "PrivateDnsConfiguration.h"
@@ -46,11 +48,18 @@ namespace {
         if (uid != AID_SYSTEM) return ::ndk::ScopedAStatus::fromExceptionCode(EX_SECURITY); \
     } while (0)
 
-#define ENFORCE_PERMISSIONS()                                                        \
-    do {                                                                             \
-        uid_t uid = AIBinder_getCallingUid();                                        \
-        if (uid == AID_ROOT || uid == AID_SYSTEM || uid == AID_NETWORK_STACK) break; \
-        return ::ndk::ScopedAStatus::fromExceptionCode(EX_SECURITY);                 \
+#define ENFORCE_PERMISSIONS()                                        \
+    do {                                                             \
+        uid_t uid = AIBinder_getCallingUid();                        \
+        if (uid == AID_SYSTEM || uid == AID_NETWORK_STACK) break;    \
+        if (uid == AID_ROOT && isDebuggable()) break;                \
+        return ::ndk::ScopedAStatus::fromExceptionCode(EX_SECURITY); \
+    } while (0)
+
+#define ENFORCE_TEST()                                                     \
+    do {                                                                   \
+        if (AIBinder_getCallingUid() == AID_ROOT && isDebuggable()) break; \
+        return ::ndk::ScopedAStatus::fromExceptionCode(EX_SECURITY);       \
     } while (0)
 
 }  // namespace
@@ -63,7 +72,7 @@ DnsResolverUnstableService& DnsResolverUnstableService::getInstance() {
 
 ScopedAStatus DnsResolverUnstableService::initialize(
         const std::shared_ptr<IDnsResolverUnstableCallback>& callback,
-        const std::string& dohLibName) {
+        const std::string& dohLibName, bool useNewDnsProxy) {
     ENFORCE_SYSTEM();
     if (callback.get() == nullptr) {
         return ScopedAStatus::fromExceptionCode(EX_NULL_POINTER);
@@ -84,6 +93,12 @@ ScopedAStatus DnsResolverUnstableService::initialize(
     doh_init_logger(isDebuggable() ? DOH_LOG_LEVEL_INFO : DOH_LOG_LEVEL_WARN);
     PrivateDnsConfiguration::getInstance().initDoh();
 
+    if (useNewDnsProxy) {
+        int ret = gDnsResolv->resolverCtrl.enableProxy();
+        if (ret != 0) {
+            LOG(ERROR) << "Failed to enable DNS proxy during initialize: " << strerror(-ret);
+        }
+    }
     return ScopedAStatus::ok();
 }
 
@@ -115,25 +130,21 @@ ScopedAStatus DnsResolverUnstableService::setDnsForwarding(
     return statusFromErrcode(res);
 }
 
-::ndk::ScopedAStatus DnsResolverUnstableService::forceBindProxy() {
-    bool isDebuggableAndRoot = AIBinder_getCallingUid() == AID_ROOT && isDebuggable();
-    if (!isDebuggableAndRoot) {
-        return ::ndk::ScopedAStatus::fromExceptionCode(EX_SECURITY);
-    }
-
-    int res = gDnsResolv->resolverCtrl.forceBindProxy();
+::ndk::ScopedAStatus DnsResolverUnstableService::enableProxyForTest() {
+    ENFORCE_TEST();
+    int res = gDnsResolv->resolverCtrl.enableProxy();
     return statusFromErrcode(res);
 }
 
-::ndk::ScopedAStatus DnsResolverUnstableService::forceUnbindProxy() {
-    ENFORCE_PERMISSIONS();
-    int res = gDnsResolv->resolverCtrl.forceUnbindProxy();
+::ndk::ScopedAStatus DnsResolverUnstableService::disableProxyForTest() {
+    ENFORCE_TEST();
+    int res = gDnsResolv->resolverCtrl.disableProxyForTest();
     return statusFromErrcode(res);
 }
 
-::ndk::ScopedAStatus DnsResolverUnstableService::canBindProxy(bool* _aidl_return) {
+::ndk::ScopedAStatus DnsResolverUnstableService::isProxyEnabled(bool* _aidl_return) {
     ENFORCE_PERMISSIONS();
-    *_aidl_return = gDnsResolv->resolverCtrl.canBindProxy();
+    *_aidl_return = gDnsResolv->resolverCtrl.isProxyEnabled();
     return ::ndk::ScopedAStatus::ok();
 }
 
