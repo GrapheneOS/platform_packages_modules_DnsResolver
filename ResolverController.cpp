@@ -36,7 +36,6 @@
 #include "ResolverStats.h"
 #include "resolv_cache.h"
 #include "stats.h"
-#include "util.h"
 
 using aidl::android::net::IDnsResolver;
 using aidl::android::net::ResolverParamsParcel;
@@ -309,27 +308,24 @@ int ResolverController::getPrefix64(unsigned netId, netdutils::IPPrefix* prefix)
     return 0;
 }
 
-int ResolverController::forceBindProxy() {
-    // TODO(b/500252905)
-    return 0;
+int ResolverController::enableProxy() {
+    return mDnsProxy.enable();
 }
 
-int ResolverController::forceUnbindProxy() {
-    // TODO(b/500252905)
-    return 0;
+int ResolverController::disableProxyForTest() {
+    return mDnsProxy.disable();
 }
 
-bool ResolverController::canBindProxy() const {
-    // TODO(b/500252905)
-    return false;
+bool ResolverController::isProxyEnabled() const {
+    return mDnsProxy.isProxyEnabled();
 }
 
 int ResolverController::configureDnsForwarding(uint32_t ifindex, uint32_t netid, uint32_t uid) {
-    return mDnsProxy->configureDnsForwarding(ifindex, netid, uid);
+    return mDnsProxy.configureDnsForwarding(ifindex, netid, uid);
 }
 
 int ResolverController::stopDnsForwarding(uint32_t ifindex) {
-    return mDnsProxy->stopDnsForwarding(ifindex);
+    return mDnsProxy.stopDnsForwarding(ifindex);
 }
 
 void ResolverController::dump(DumpWriter& dw, unsigned netId) {

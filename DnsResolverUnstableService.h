@@ -20,15 +20,15 @@ class DnsResolverUnstableService
     ::ndk::ScopedAStatus initialize(
             const std::shared_ptr<
                     aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback>& callback,
-            const std::string& dohLibName) override;
+            const std::string& dohLibName, bool useNewDnsProxy) override;
 
     ::ndk::ScopedAStatus setDnsForwarding(
             int32_t downstreamIfIndex,
             const std::optional<aidl::android::net::resolv::unstable::DnsForwardingParamsParcel>&
                     forwardingParams) override;
-    ::ndk::ScopedAStatus forceBindProxy() override;
-    ::ndk::ScopedAStatus forceUnbindProxy() override;
-    ::ndk::ScopedAStatus canBindProxy(bool* _aidl_return) override;
+    ::ndk::ScopedAStatus enableProxyForTest() override;
+    ::ndk::ScopedAStatus disableProxyForTest() override;
+    ::ndk::ScopedAStatus isProxyEnabled(bool* _aidl_return) override;
     ::ndk::ScopedAStatus setQueryParamsListForNetwork(
             int32_t netId,
             const ::aidl::android::net::resolv::unstable::ResolverParamsParcel& resolverParams,

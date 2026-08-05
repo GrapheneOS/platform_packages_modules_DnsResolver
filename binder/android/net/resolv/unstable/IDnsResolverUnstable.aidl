@@ -41,7 +41,8 @@ import android.net.resolv.unstable.ResolverParamsParcel;
 interface IDnsResolverUnstable {
     boolean isAlive();
 
-    void initialize(in IDnsResolverUnstableCallback callback, String dohLibName);
+    void initialize(
+            in IDnsResolverUnstableCallback callback, String dohLibName, boolean useNewDnsProxy);
 
     /**
      * Sets DNS forwarding from a downstream interface with the specified parameters. Repeated calls
@@ -57,35 +58,32 @@ interface IDnsResolverUnstable {
             int downstreamIfIndex, in @nullable DnsForwardingParamsParcel upstreamParams);
 
     /**
-     * Forcibly bind the DNS proxy.
+     * Enables the DNS proxy server on port 53 for testing.
      *
-     * This function can only be called by integration tests to restart the proxy after it has been
-     * forcibly closed. This function is NOT SAFE to call from production code whenever arbitrary
-     * user processes are running, as it may temporarily overwrite the value of
-     * {@code ip_unprivileged_port_start}.
+     * Production code should instead call {@link #initialize} with {@code useNewDnsProxy} set to
+     * {@code true}.
      */
-    void forceBindProxy();
+    void enableProxyForTest();
 
     /**
-     * Stops the DNS proxy, closing any open ports to {@code 53}.
-     *
-     * This is intended to forcibly close the proxy on devices which require writing to
-     * {@code ip_unprivileged_port_start} to bind to port {@code 53}. On these devices, this method
-     * must be called before dnsmasq can be started. If the proxy is already unbound, this function
-     * does nothing.
+     * Disables the DNS proxy server on port 53 for testing.
      */
-    void forceUnbindProxy();
+    void disableProxyForTest();
 
     /**
-     * Returns {@code true} if the proxy is usable.
+     * Checks whether the DNS proxy has been started.
      *
-     * This returns true if the device allows netd to bind to port 53 at will, or if the proxy
-     * already has an open listening socket on port 53. This returns false if the DNS proxy is not
-     * usable because the device does not allow binding to port 53 at will and the proxy was
-     * forcibly closed with {@link #forceUnbindProxy()}. If this function returns false, the proxy
-     * can still be started in integration tests run as root by calling {@link #forceBindProxy()}.
+     * This returns true if the DNS proxy server has been enabled via {@link #initialize} or
+     * {@link #enableProxyForTest}. Returns false if {@link #disableProxyForTest} has been called.
+     *
+     * Whenever the proxy is enabled, it will have sockets open and bound to port 53, and tethering
+     * will use the DNS proxy instead of dnsmasq. If the proxy is enabled but cannot bind its server
+     * sockets, or fails to start for any other reason, tethering will not fall back to using
+     * dnsmasq.
+     *
+     * @return {@code true} if the proxy is enabled, {@code false} otherwise.
      */
-    boolean canBindProxy();
+    boolean isProxyEnabled();
 
     /**
      * Sets the list of query parameters for private DNS configurations for a network.

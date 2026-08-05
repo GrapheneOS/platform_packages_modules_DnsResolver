@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <sys/system_properties.h>
-#include <cerrno>
 #include <cstdint>
 #include <memory>
 
@@ -26,24 +24,17 @@ namespace android {
 namespace net {
 namespace dns_proxy_ffi {
 
-// getDnsMark must be thread-safe since it is used in DnsMarkCallback.
-uint32_t getDnsMark(ResolverNetdCallbacks& resNetdCallbacks, uint32_t netId, uint32_t uid) {
+// getDnsMark must be thread-safe since it is used in GetDnsMarkCallback.
+uint32_t getDnsMark(uint32_t netId, uint32_t uid) {
     android_net_context netContext;
     // Safety: get_network_context is thread-safe since the implementation is
     // behind a mutex lock.
-    resNetdCallbacks.get_network_context(netId, uid, &netContext);
+    gResNetdCallbacks.get_network_context(netId, uid, &netContext);
     return netContext.dns_mark;
 }
 
-// Safety: thread-safe since it is a lambda wrapper of a thread-safe function.
-DnsMarkCallback makeDnsMarkCallback(ResolverNetdCallbacks resNetdCallbacks) {
-    return [resNetdCallbacks = std::move(resNetdCallbacks)](uint32_t netId, uint32_t uid) mutable {
-        return getDnsMark(resNetdCallbacks, netId, uid);
-    };
-}
-
-// getNameServers must be thread-safe since it is used in NameServersCallback.
-std::unique_ptr<std::vector<std::string>> getNameServers(DnsResolver& dnsResolv, uint32_t netId) {
+// getNameServers must be thread-safe since it is used in GetNameServersCallback.
+std::unique_ptr<std::vector<std::string>> getNameServers(uint32_t netId) {
     std::vector<std::string> res_servers;
     std::vector<std::string> res_domains;
     std::vector<std::string> res_tls_servers;
@@ -53,38 +44,34 @@ std::unique_ptr<std::vector<std::string>> getNameServers(DnsResolver& dnsResolv,
     int32_t wait_for_pending_req_timeout_count32 = 0;
     // Safety: getResolverInfo is thread-safe since in its implementation, mutex
     // lock is applied when shared information is accessed.
-    dnsResolv.resolverCtrl.getResolverInfo(netId, &res_servers, &res_domains, &res_tls_servers,
-                                           &res_interface_names, &params32, &stats32,
-                                           &wait_for_pending_req_timeout_count32);
+    gDnsResolv->resolverCtrl.getResolverInfo(netId, &res_servers, &res_domains, &res_tls_servers,
+                                             &res_interface_names, &params32, &stats32,
+                                             &wait_for_pending_req_timeout_count32);
     return std::make_unique<std::vector<std::string>>(std::move(res_servers));
 }
 
-// Safety: thread-safe since it is a lambda wrapper of a thread-safe function.
-NameServersCallback makeNameServersCallback(DnsResolver& dnsResolv) {
-    return [&dnsResolv](uint32_t netId) { return getNameServers(dnsResolv, netId); };
+DnsProxy::DnsProxy()
+    : mServer(ffi_proxy_server_new(std::make_unique<GetDnsMarkCallback>(getDnsMark),
+                                   std::make_unique<GetNameServersCallback>(getNameServers))) {}
+
+int DnsProxy::enable() {
+    return mServer->enable();
 }
 
-DnsProxy::DnsProxy(DnsMarkCallback&& dnsMarkCallback, NameServersCallback&& nameServersCallback)
-    : mServer(ffi_proxy_server_new(std::make_unique<DnsMarkCallback>(dnsMarkCallback),
-                                   std::make_unique<NameServersCallback>(nameServersCallback))) {}
+int DnsProxy::disable() {
+    return mServer->disable();
+}
 
-// Default constructor depending on DnsResolver global variables.
-DnsProxy::DnsProxy()
-    : DnsProxy(makeDnsMarkCallback(android::net::gResNetdCallbacks),
-               makeNameServersCallback(*android::net::gDnsResolv)) {}
-
-DnsProxy::~DnsProxy() {
-    ffi_proxy_server_free(mServer);
+bool DnsProxy::isProxyEnabled() const {
+    return mServer->is_enabled();
 }
 
 int DnsProxy::configureDnsForwarding(uint32_t ifindex, uint32_t netid, uint32_t uid) {
-    if (mServer == nullptr) return -EOPNOTSUPP;
-    return mServer->ffi_configure_forwarding(ifindex, netid, uid);
+    return mServer->configure_forwarding(ifindex, netid, uid);
 }
 
 int DnsProxy::stopDnsForwarding(uint32_t ifindex) {
-    if (mServer == nullptr) return -EOPNOTSUPP;
-    return mServer->ffi_stop_forwarding(ifindex);
+    return mServer->stop_forwarding(ifindex);
 }
 
 }  // namespace dns_proxy_ffi
