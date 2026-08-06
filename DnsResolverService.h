@@ -24,6 +24,7 @@
 #include <aidl/android/net/ResolverParamsParcel.h>
 #include <android/binder_ibinder.h>
 
+#include "DnsResolverUnstableService.h"
 #include "netd_resolv/resolv.h"
 
 namespace android {
@@ -31,6 +32,7 @@ namespace net {
 
 class DnsResolverService : public aidl::android::net::BnDnsResolver {
   public:
+    static DnsResolverService& getInstance();
     static binder_status_t start();
     static char const* getServiceName() { return "dnsresolver"; }
 
@@ -83,6 +85,8 @@ class DnsResolverService : public aidl::android::net::BnDnsResolver {
     // Returns DnsResolverUnstableService.
     ::ndk::ScopedAStatus getUnstableInterface(::ndk::SpAIBinder* _aidl_return) override;
 
+    DnsResolverUnstableService& getUnstableService() const { return *mUnstableService; }
+
     DnsResolverService();
 
   private:
@@ -90,6 +94,7 @@ class DnsResolverService : public aidl::android::net::BnDnsResolver {
     ::ndk::ScopedAStatus checkAnyPermission(const std::vector<const char*>& permissions);
 
     std::atomic<bool> mUnstableInterfaceExposedToSystem = false;
+    std::shared_ptr<DnsResolverUnstableService> mUnstableService;
 };
 
 }  // namespace net

@@ -64,22 +64,35 @@ namespace {
 #define ENFORCE_NETWORK_STACK_PERMISSIONS() \
     ENFORCE_ANY_PERMISSION(PERM_NETWORK_STACK, PERM_MAINLINE_NETWORK_STACK)
 
+#define ENFORCE_INITIALIZED()                                          \
+    do {                                                               \
+        if (!mUnstableService->isInitialized()) {                      \
+            return ::ndk::ScopedAStatus::fromExceptionCodeWithMessage( \
+                    EX_ILLEGAL_STATE, "Resolver is not initialized");  \
+        }                                                              \
+    } while (0)
+
 }  // namespace
 
-DnsResolverService::DnsResolverService() {
+DnsResolverService::DnsResolverService()
+    : mUnstableService(::ndk::SharedRefBase::make<DnsResolverUnstableService>()) {
     // register log callback to BnDnsResolver::logFunc
     BnDnsResolver::logFunc = [](const auto& log) {
         binderCallLogFn(log, [](const std::string& msg) { gResNetdCallbacks.log(msg.c_str()); });
     };
 }
 
+DnsResolverService& DnsResolverService::getInstance() {
+    static auto instance = ::ndk::SharedRefBase::make<DnsResolverService>();
+    return *instance;
+}
+
 binder_status_t DnsResolverService::start() {
     // TODO: Add disableBackgroundScheduling(true) after libbinder_ndk support it. b/126506010
     // NetdNativeService does call disableBackgroundScheduling currently, so it is fine now.
-    std::shared_ptr<DnsResolverService> resolverService =
-            ::ndk::SharedRefBase::make<DnsResolverService>();
+    DnsResolverService& resolverService = getInstance();
     binder_status_t status =
-            AServiceManager_addService(resolverService->asBinder().get(), getServiceName());
+            AServiceManager_addService(resolverService.asBinder().get(), getServiceName());
     if (status != STATUS_OK) {
         return status;
     }
@@ -127,6 +140,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 
 ::ndk::ScopedAStatus DnsResolverService::registerEventListener(
         const std::shared_ptr<aidl::android::net::metrics::INetdEventListener>& listener) {
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     int res = ResolverEventReporter::getInstance().addListener(listener);
@@ -137,6 +151,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 ::ndk::ScopedAStatus DnsResolverService::registerUnsolicitedEventListener(
         const std::shared_ptr<
                 aidl::android::net::resolv::aidl::IDnsResolverUnsolicitedEventListener>& listener) {
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     int res = ResolverEventReporter::getInstance().addUnsolEventListener(listener);
@@ -150,9 +165,10 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
     // check_permission.
     pid_t pid = AIBinder_getCallingPid();
     uid_t uid = AIBinder_getCallingUid();
+    auto callback = mUnstableService->getCallback();
 
     for (const char* permission : permissions) {
-        if (checkCallingPermission(permission, pid, uid)) {
+        if (checkCallingPermission(permission, pid, uid, callback.get())) {
             return ::ndk::ScopedAStatus(AStatus_newOk());
         }
     }
@@ -165,6 +181,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 ::ndk::ScopedAStatus DnsResolverService::setResolverConfiguration(
         const ResolverParamsParcel& resolverParams) {
     // Locking happens in PrivateDnsConfiguration and res_* functions.
+    ENFORCE_INITIALIZED();
     ENFORCE_INTERNAL_PERMISSIONS();
 
     // TODO@: Switch to selinux based permission check if AIBinder_getCallingSid and
@@ -185,6 +202,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
         std::vector<std::string>* tlsServers, std::vector<int32_t>* params,
         std::vector<int32_t>* stats, std::vector<int32_t>* wait_for_pending_req_timeout_count) {
     // Locking happens in PrivateDnsConfiguration and res_* functions.
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     // The interface names aren't part of the IPC signature, so cannot be passed back to the caller.
@@ -204,6 +222,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 
 ::ndk::ScopedAStatus DnsResolverService::startPrefix64Discovery(int32_t netId) {
     // Locking happens in Dns64Configuration.
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     gDnsResolv->resolverCtrl.startPrefix64Discovery(netId);
@@ -213,6 +232,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 
 ::ndk::ScopedAStatus DnsResolverService::stopPrefix64Discovery(int32_t netId) {
     // Locking happens in Dns64Configuration.
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     gDnsResolv->resolverCtrl.stopPrefix64Discovery(netId);
@@ -221,6 +241,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 }
 
 ::ndk::ScopedAStatus DnsResolverService::getPrefix64(int netId, std::string* stringPrefix) {
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     netdutils::IPPrefix prefix{};
@@ -231,6 +252,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 }
 
 ::ndk::ScopedAStatus DnsResolverService::setPrefix64(int netId, const std::string& stringPrefix) {
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     if (stringPrefix.empty()) {
@@ -246,6 +268,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 }
 
 ::ndk::ScopedAStatus DnsResolverService::setLogSeverity(int32_t logSeverity) {
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     int res = gDnsResolv->setLogSeverity(logSeverity);
@@ -255,6 +278,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 
 ::ndk::ScopedAStatus DnsResolverService::destroyNetworkCache(int netId) {
     // Locking happens in res_cache.cpp functions.
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     gDnsResolv->resolverCtrl.destroyNetworkCache(netId);
@@ -264,6 +288,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 
 ::ndk::ScopedAStatus DnsResolverService::createNetworkCache(int netId) {
     // Locking happens in res_cache.cpp functions.
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     int res = gDnsResolv->resolverCtrl.createNetworkCache(netId);
@@ -273,6 +298,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 
 ::ndk::ScopedAStatus DnsResolverService::flushNetworkCache(int netId) {
     // Locking happens in res_cache.cpp functions.
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     int res = gDnsResolv->resolverCtrl.flushNetworkCache(netId);
@@ -283,6 +309,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 ::ndk::ScopedAStatus DnsResolverService::setResolverOptions(int32_t netId,
                                                             const ResolverOptionsParcel& options) {
     // Locking happens in res_cache.cpp functions.
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     return statusFromErrcode(resolv_set_options(netId, options));
@@ -291,6 +318,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 ::ndk::ScopedAStatus DnsResolverService::setAllowBypassPrivateDnsOnNetwork(int32_t netId, int uid,
                                                                            bool allowed) {
     // Locking happens in res_cache.cpp functions.
+    ENFORCE_INITIALIZED();
     ENFORCE_NETWORK_STACK_PERMISSIONS();
 
     int res = resolv_set_allow_bypass_private_dns_on_network(netId, uid, allowed);
@@ -302,6 +330,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 ::ndk::ScopedAStatus DnsResolverService::setDnsForwarding(
         int32_t ifindex, const std::optional<DnsForwardingParamsParcel>& forwardingParams) {
+    ENFORCE_INITIALIZED();
     UNUSED(ifindex);
     UNUSED(forwardingParams);
     return ::ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
@@ -333,7 +362,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
         }
     }
 
-    *_aidl_return = DnsResolverUnstableService::getInstance().asBinder();
+    *_aidl_return = mUnstableService->asBinder();
     return ::ndk::ScopedAStatus::ok();
 }
 

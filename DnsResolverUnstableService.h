@@ -39,13 +39,13 @@ class DnsResolverUnstableService
             const std::vector<aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel>&
                     assignments) override;
 
-    static DnsResolverUnstableService& getInstance();
-
+    bool isInitialized() const;
+    void initializeForTest();
     std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback>
     getCallback();
 
   private:
-    std::mutex mInitializeMutex;
+    mutable std::mutex mInitializeMutex;
     std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback> mCallback
             GUARDED_BY(mInitializeMutex);
     bool mInitialized GUARDED_BY(mInitializeMutex) = false;

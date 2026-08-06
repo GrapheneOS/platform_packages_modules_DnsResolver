@@ -122,7 +122,7 @@ pub fn log_handshake_event_stats(result: HandshakeResult, handshake_info: Handsh
             log::error!("Error in logging handshake event. {e:?}");
         }
     }
-    #[cfg(not(feature = "statslog"))]
+    #[cfg(all(not(feature = "statslog"), not(test)))]
     {
         panic!("Must enable statslog in production");
     }

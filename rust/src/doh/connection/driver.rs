@@ -32,8 +32,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use super::Status;
 
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub enum Cause {
+    #[default]
     Probe,
     Reconnect,
     Retry,
@@ -49,7 +50,7 @@ pub enum HandshakeResult {
     ServerUnreachable,
 }
 
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, Default)]
 pub struct HandshakeInfo {
     pub cause: Cause,
     pub sent_bytes: u64,
@@ -126,8 +127,16 @@ impl Stream {
 }
 
 const MAX_UDP_PACKET_SIZE: usize = 65536;
+
 /// Maximum decoded field section size (in bytes) accepted for HTTP/3 headers.
 const MAX_FIELD_SECTION_SIZE: u64 = 65536;
+
+/// Maximum size (in bytes) of a DNS response. Responses exceeding this size will be aborted.
+const MAX_RESPONSE_SIZE: usize = 65535;
+
+/// As defined in RFC 9114: "The endpoint detected that its peer is exhibiting a behavior that might
+/// be generating excessive load."
+const H3_EXCESSIVE_LOAD: u64 = 0x0107;
 
 struct Driver {
     request_rx: mpsc::Receiver<Request>,
@@ -453,7 +462,10 @@ impl H3Driver {
         if let Some(stream) = self.streams.get_mut(&stream_id) {
             loop {
                 let base_len = stream.data.len();
-                stream.data.resize(base_len + STREAM_READ_CHUNK, 0);
+                stream.data.resize(
+                    std::cmp::min(base_len.saturating_add(STREAM_READ_CHUNK), MAX_RESPONSE_SIZE),
+                    0,
+                );
                 match self.h3_conn.recv_body(
                     &mut self.driver.quiche_conn,
                     stream_id,
@@ -469,7 +481,28 @@ impl H3Driver {
                         return Err(e.into());
                     }
                     Ok(recvd) => {
-                        stream.data.truncate(base_len + recvd);
+                        stream.data.truncate(base_len.saturating_add(recvd));
+                        if stream.data.len() == MAX_RESPONSE_SIZE
+                            && !self.driver.quiche_conn.stream_finished(stream_id)
+                        {
+                            warn!(
+                                "Response size for stream ID {} exceeded max limit {}; completing stream with error",
+                                stream_id, MAX_RESPONSE_SIZE
+                            );
+                            let _ = self.driver.quiche_conn.stream_shutdown(
+                                stream_id,
+                                quiche::Shutdown::Read,
+                                H3_EXCESSIVE_LOAD,
+                            );
+                            stream.error = Some(H3_EXCESSIVE_LOAD);
+                            self.respond(stream_id);
+                            // Any remaining data left on the stream will be discarded in the else
+                            // block below in a later call to recv_body().
+                            return Ok(());
+                        }
+                        if recvd == 0 {
+                            return Ok(());
+                        }
                         info!(
                             "Got {} bytes of response data from stream ID {} on network {}",
                             recvd, stream_id, self.driver.net_id
@@ -479,6 +512,16 @@ impl H3Driver {
             }
         } else {
             warn!("Received body for untracked stream ID {stream_id}");
+            // We must pump the buffers such that they don't indefinitely stick around in the quiche
+            // layer.
+            let mut buf = [0u8; STREAM_READ_CHUNK];
+            while let Ok(n) =
+                self.h3_conn.recv_body(&mut self.driver.quiche_conn, stream_id, &mut buf)
+            {
+                if n == 0 {
+                    break;
+                }
+            }
         }
         Ok(())
     }
@@ -611,8 +654,209 @@ impl H3Driver {
                 // We don't care about the error, because it means the requestor has left.
                 let _ = request.response_tx.send(stream);
             }
-            (None, _) => warn!("Tried to deliver untracked stream {stream_id}"),
-            (_, None) => warn!("Tried to deliver stream {stream_id} to untracked requestor"),
+            (stream, request) => {
+                warn!(
+                    "Tried to deliver untracked stream {stream_id}: stream exists {}, request exists {}",
+                    stream.is_some(),
+                    request.is_some()
+                );
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doh::connection::Connection;
+    use crate::doh::connection::test_server::TestH3Server;
+
+    /// Creates a production `Connection` configured for tests targeting `server_addr`.
+    async fn create_test_client_connection(server_addr: std::net::SocketAddr) -> Connection {
+        let key = crate::doh::config::Key {
+            cert_path: Some("testdata".to_string()),
+            max_idle_timeout: 1000,
+            enable_early_data: false,
+        };
+        let mut doh_config = crate::doh::config::Config::from_key(&key).unwrap();
+        let mut client_config = doh_config.take().await;
+
+        let info = crate::doh::server::ServerInfo {
+            net_id: 1,
+            config_id: 1,
+            url: url::Url::parse("https://test.example.com/dns-query").unwrap(),
+            peer_addr: server_addr,
+            domain: Some("test.example.com".to_string()),
+            sk_mark: 0,
+            cert_path: Some("testdata".to_string()),
+            idle_timeout_ms: 1000,
+            use_session_resumption: false,
+            enable_early_data: false,
+            network_type: 0,
+            private_dns_mode: 0,
+        };
+        let tag_socket: crate::doh::server::SocketTagger =
+            std::sync::Arc::new(|_| Box::pin(async {}));
+
+        Connection::new(&info, &tag_socket, &mut client_config, None, Cause::Probe).await.unwrap()
+    }
+
+    /// A test fixture pairing a production `Connection` client with a connected `TestH3Server`.
+    struct TestH3Pair {
+        pub conn: Connection,
+        pub server: TestH3Server,
+    }
+
+    impl TestH3Pair {
+        /// Creates a connected test client and server pair.
+        pub async fn new() -> Self {
+            let server_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let server_addr = server_socket.local_addr().unwrap();
+
+            let max_capacity = (MAX_RESPONSE_SIZE * 2) as u64;
+            let server_task = tokio::spawn(TestH3Server::accept(server_socket, max_capacity));
+
+            let mut conn = create_test_client_connection(server_addr).await;
+
+            let server = server_task.await.unwrap();
+            assert!(conn.wait_for_live().await);
+
+            Self { conn, server }
+        }
+
+        /// Sends a default GET request from the client and transmits the specified response body
+        /// from the server, returning the delivered [`Stream`].
+        pub async fn send_query_and_respond(&mut self, body: &[u8], fin: bool) -> Stream {
+            let headers = vec![
+                quiche::h3::Header::new(b":method", b"GET"),
+                quiche::h3::Header::new(b":path", b"/dns-query"),
+            ];
+            let response_fut = self.conn.query(headers, None).await.unwrap();
+
+            let stream_id = self.server.wait_for_request().await;
+            self.server.send_response(stream_id, body, fin).await;
+
+            response_fut.await.unwrap()
+        }
+    }
+
+    const TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// Verifies that an HTTP/3 response body strictly smaller than `MAX_RESPONSE_SIZE` is
+    /// accumulated completely without error.
+    #[tokio::test]
+    async fn test_h3_driver_recv_body_less_than_max_response_size() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            let mut pair = TestH3Pair::new().await;
+            let body = vec![0u8; MAX_RESPONSE_SIZE - 1000];
+            let stream = pair.send_query_and_respond(&body, true).await;
+            assert_eq!(stream.error, None);
+            assert_eq!(stream.data.len(), MAX_RESPONSE_SIZE - 1000);
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Verifies that an HTTP/3 response body matching `MAX_RESPONSE_SIZE` exactly
+    /// with `FIN` completes successfully without error.
+    #[tokio::test]
+    async fn test_h3_driver_recv_body_exact_max_response_size() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            let mut pair = TestH3Pair::new().await;
+            let body = vec![0u8; MAX_RESPONSE_SIZE];
+            let stream = pair.send_query_and_respond(&body, true).await;
+            assert_eq!(stream.error, None);
+            assert_eq!(stream.data.len(), MAX_RESPONSE_SIZE);
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Verifies that an HTTP/3 response body exceeding `MAX_RESPONSE_SIZE` is capped
+    /// at `MAX_RESPONSE_SIZE` and shuts down the stream with `H3_EXCESSIVE_LOAD`.
+    #[tokio::test]
+    async fn test_h3_driver_recv_body_exceeds_max_response_size() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            let mut pair = TestH3Pair::new().await;
+            let body = vec![0u8; MAX_RESPONSE_SIZE * 2];
+            let stream = pair.send_query_and_respond(&body, false).await;
+            assert_eq!(stream.error, Some(H3_EXCESSIVE_LOAD));
+            assert_eq!(stream.data.len(), MAX_RESPONSE_SIZE);
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Verifies that a zero-byte HTTP/3 response body with `FIN` completes cleanly with `error:
+    /// None` and empty data.
+    #[tokio::test]
+    async fn test_h3_driver_recv_body_empty_response() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            let mut pair = TestH3Pair::new().await;
+            let stream = pair.send_query_and_respond(&[], true).await;
+            assert_eq!(stream.error, None);
+            assert_eq!(stream.data.len(), 0);
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Verifies that an HTTP/3 response body delivered incrementally across multiple DATA frames
+    /// correctly concatenates chunks until `FIN` is received.
+    #[tokio::test]
+    async fn test_h3_driver_recv_body_chunked_response() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            let mut pair = TestH3Pair::new().await;
+            let headers = vec![
+                quiche::h3::Header::new(b":method", b"GET"),
+                quiche::h3::Header::new(b":path", b"/dns-query"),
+            ];
+            let response_fut = pair.conn.query(headers, None).await.unwrap();
+
+            let stream_id = pair.server.wait_for_request().await;
+
+            // Send initial chunk without FIN
+            let chunk1 = vec![1u8; 1000];
+            pair.server.send_response(stream_id, &chunk1, false).await;
+
+            // Send second chunk with FIN using send_body (no headers)
+            let chunk2 = vec![2u8; 2000];
+            pair.server.send_body(stream_id, &chunk2, true).await;
+
+            let stream = response_fut.await.unwrap();
+            assert_eq!(stream.error, None);
+            assert_eq!(stream.data.len(), 3000);
+            assert_eq!(&stream.data[..1000], &chunk1[..]);
+            assert_eq!(&stream.data[1000..], &chunk2[..]);
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Verifies that receiving response data for an abandoned/canceled request is safely pumped and
+    /// discarded by the H3 driver without crashing.
+    #[tokio::test]
+    async fn test_h3_driver_recv_body_untracked_zombie_stream() {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            let mut pair = TestH3Pair::new().await;
+            let headers = vec![
+                quiche::h3::Header::new(b":method", b"GET"),
+                quiche::h3::Header::new(b":path", b"/dns-query"),
+            ];
+
+            // Client initiates query
+            let response_fut = pair.conn.query(headers, None).await.unwrap();
+            let stream_id = pair.server.wait_for_request().await;
+
+            // Client drops the response receiver, making stream_id a zombie/untracked request
+            drop(response_fut);
+
+            // Server sends response for the now-untracked stream
+            pair.server.send_response(stream_id, b"zombie data payload", true).await;
+
+            tokio::task::yield_now().await;
+        })
+        .await
+        .unwrap();
     }
 }

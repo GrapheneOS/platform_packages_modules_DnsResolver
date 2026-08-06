@@ -214,6 +214,10 @@ rust_test {
         "doh",
     ],
     test_suites: ["general-tests"],
+    data: [
+        "testdata/a61fdd91.0",
+        "testdata/key.pem",
+    ],
 
     rlibs: [
         "libquiche_static-0.17",

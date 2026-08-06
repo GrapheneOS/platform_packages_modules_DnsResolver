@@ -18,6 +18,7 @@
 
 #include "DnsResolverUnstableService.h"
 
+#include <aidl/android/net/resolv/unstable/BnDnsResolverUnstableCallback.h>
 #include <android-base/logging.h>
 #include <android/binder_process.h>
 #include <private/android_filesystem_config.h>
@@ -33,6 +34,7 @@
 namespace android {
 namespace net {
 
+using aidl::android::net::resolv::unstable::BnDnsResolverUnstableCallback;
 using aidl::android::net::resolv::unstable::DnsForwardingParamsParcel;
 using aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback;
 using aidl::android::net::resolv::unstable::QueryParamsAssignmentParcel;
@@ -41,6 +43,15 @@ using aidl::android::net::resolv::unstable::ResolverParamsParcel;
 using ::ndk::ScopedAStatus;
 
 namespace {
+
+class TestUnstableCallback : public BnDnsResolverUnstableCallback {
+  public:
+    ::ndk::ScopedAStatus checkPermission(const std::string& /*permission*/, int32_t /*pid*/,
+                                         int32_t /*uid*/, bool* _aidl_return) override {
+        *_aidl_return = true;
+        return ::ndk::ScopedAStatus::ok();
+    }
+};
 
 #define ENFORCE_SYSTEM()                                                                    \
     do {                                                                                    \
@@ -62,12 +73,25 @@ namespace {
         return ::ndk::ScopedAStatus::fromExceptionCode(EX_SECURITY);       \
     } while (0)
 
+#define ENFORCE_INITIALIZED()                                          \
+    do {                                                               \
+        if (!isInitialized()) {                                        \
+            return ::ndk::ScopedAStatus::fromExceptionCodeWithMessage( \
+                    EX_ILLEGAL_STATE, "Resolver is not initialized");  \
+        }                                                              \
+    } while (0)
+
 }  // namespace
 
-DnsResolverUnstableService& DnsResolverUnstableService::getInstance() {
-    static std::shared_ptr<DnsResolverUnstableService> unstableService =
-            ::ndk::SharedRefBase::make<DnsResolverUnstableService>();
-    return *unstableService;
+bool DnsResolverUnstableService::isInitialized() const {
+    std::lock_guard guard(mInitializeMutex);
+    return mInitialized;
+}
+
+void DnsResolverUnstableService::initializeForTest() {
+    std::lock_guard guard(mInitializeMutex);
+    mInitialized = true;
+    mCallback = ::ndk::SharedRefBase::make<TestUnstableCallback>();
 }
 
 ScopedAStatus DnsResolverUnstableService::initialize(
@@ -116,6 +140,7 @@ ScopedAStatus DnsResolverUnstableService::isAlive(bool* alive) {
 ScopedAStatus DnsResolverUnstableService::setDnsForwarding(
         int32_t downstreamIfIndex,
         const std::optional<DnsForwardingParamsParcel>& forwardingParams) {
+    ENFORCE_INITIALIZED();
     ENFORCE_PERMISSIONS();
 
     int res;
@@ -131,18 +156,21 @@ ScopedAStatus DnsResolverUnstableService::setDnsForwarding(
 }
 
 ::ndk::ScopedAStatus DnsResolverUnstableService::enableProxyForTest() {
+    ENFORCE_INITIALIZED();
     ENFORCE_TEST();
     int res = gDnsResolv->resolverCtrl.enableProxy();
     return statusFromErrcode(res);
 }
 
 ::ndk::ScopedAStatus DnsResolverUnstableService::disableProxyForTest() {
+    ENFORCE_INITIALIZED();
     ENFORCE_TEST();
     int res = gDnsResolv->resolverCtrl.disableProxyForTest();
     return statusFromErrcode(res);
 }
 
 ::ndk::ScopedAStatus DnsResolverUnstableService::isProxyEnabled(bool* _aidl_return) {
+    ENFORCE_INITIALIZED();
     ENFORCE_PERMISSIONS();
     *_aidl_return = gDnsResolv->resolverCtrl.isProxyEnabled();
     return ::ndk::ScopedAStatus::ok();
@@ -151,6 +179,7 @@ ScopedAStatus DnsResolverUnstableService::setDnsForwarding(
 ::ndk::ScopedAStatus DnsResolverUnstableService::setQueryParamsListForNetwork(
         int32_t /*netId*/, const ResolverParamsParcel& /*resolverParams*/,
         const std::vector<QueryParamsParcel>& /*queryParamsList*/) {
+    ENFORCE_INITIALIZED();
     ENFORCE_PERMISSIONS();
     // Stub implementation
     return ::ndk::ScopedAStatus::ok();
@@ -158,8 +187,8 @@ ScopedAStatus DnsResolverUnstableService::setDnsForwarding(
 
 ::ndk::ScopedAStatus DnsResolverUnstableService::setQueryParamsAssignmentsForNetwork(
         int32_t netId, const std::vector<QueryParamsAssignmentParcel>& assignments) {
+    ENFORCE_INITIALIZED();
     ENFORCE_PERMISSIONS();
-
     int res = gDnsResolv->resolverCtrl.setQueryParamsAssignmentsForNetwork(netId, assignments);
     return statusFromErrcode(res);
 }

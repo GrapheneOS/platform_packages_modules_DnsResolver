@@ -47,6 +47,7 @@
 #include <sysutils/SocketClient.h>
 
 #include "DnsResolver.h"
+#include "DnsResolverService.h"
 #include "Experiments.h"
 #include "NetdPermissions.h"
 #include "OperationLimiter.h"
@@ -135,10 +136,12 @@ bool hasPermissionToBypassPrivateDns(unsigned netid, uid_t uid, pid_t pid) {
         return true;
     }
 
+    auto callback = DnsResolverService::getInstance().getUnstableService().getCallback();
+
     for (const char* const permission :
          {PERM_CONNECTIVITY_USE_RESTRICTED_NETWORKS, PERM_NETWORK_BYPASS_PRIVATE_DNS,
           PERM_MAINLINE_NETWORK_STACK}) {
-        if (checkCallingPermission(permission, pid, uid)) {
+        if (checkCallingPermission(permission, pid, uid, callback.get())) {
             return true;
         }
     }
