@@ -31,6 +31,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task;
 
 pub mod driver;
+#[cfg(test)]
+pub mod test_server;
 
 pub use driver::Stream;
 use driver::{Request, drive};
