@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include <thread>
 
+#include <aidl/android/net/resolv/unstable/BnDnsResolverUnstableCallback.h>
 #include <gtest/gtest.h>
 #include <netdutils/NetNativeTestBase.h>
 #include <private/android_filesystem_config.h>  // AID_SYSTEM, AID_ROOT
@@ -29,6 +30,22 @@
 
 namespace android {
 namespace net {
+
+using aidl::android::net::resolv::unstable::BnDnsResolverUnstableCallback;
+using aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback;
+
+class TestUnstableCallback : public BnDnsResolverUnstableCallback {
+  public:
+    explicit TestUnstableCallback(bool allow) : mAllow(allow) {}
+    ::ndk::ScopedAStatus checkPermission(const std::string& /*permission*/, int32_t /*pid*/,
+                                         int32_t /*uid*/, bool* _aidl_return) override {
+        *_aidl_return = mAllow;
+        return ::ndk::ScopedAStatus::ok();
+    }
+
+  private:
+    bool mAllow;
+};
 
 class DnsResolverServiceTest : public NetNativeTestBase {
   protected:
@@ -40,6 +57,26 @@ class DnsResolverServiceTest : public NetNativeTestBase {
         return status;
     }
 };
+
+TEST_F(DnsResolverServiceTest, GetInstance_ReturnsSameInstance) {
+    auto& instance1 = DnsResolverService::getInstance();
+    auto& instance2 = DnsResolverService::getInstance();
+    EXPECT_EQ(&instance1, &instance2);
+}
+
+TEST_F(DnsResolverServiceTest, CheckCallingPermission_WithExplicitCallback) {
+    auto allowedCallback = ::ndk::SharedRefBase::make<TestUnstableCallback>(true);
+    auto deniedCallback = ::ndk::SharedRefBase::make<TestUnstableCallback>(false);
+
+    constexpr uid_t kUid = 12345;
+    constexpr pid_t kPid = 6789;
+
+    EXPECT_TRUE(
+            checkCallingPermission("android.permission.TEST", kPid, kUid, allowedCallback.get()));
+    EXPECT_FALSE(
+            checkCallingPermission("android.permission.TEST", kPid, kUid, deniedCallback.get()));
+    EXPECT_FALSE(checkCallingPermission("android.permission.TEST", kPid, kUid, nullptr));
+}
 
 TEST_F(DnsResolverServiceTest, GetUnstableInterface_SystemUid) {
     // We need to run this test as root to be able to change UID.

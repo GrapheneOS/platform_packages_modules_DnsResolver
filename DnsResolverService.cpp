@@ -66,20 +66,25 @@ namespace {
 
 }  // namespace
 
-DnsResolverService::DnsResolverService() {
+DnsResolverService::DnsResolverService()
+    : mUnstableService(::ndk::SharedRefBase::make<DnsResolverUnstableService>()) {
     // register log callback to BnDnsResolver::logFunc
     BnDnsResolver::logFunc = [](const auto& log) {
         binderCallLogFn(log, [](const std::string& msg) { gResNetdCallbacks.log(msg.c_str()); });
     };
 }
 
+DnsResolverService& DnsResolverService::getInstance() {
+    static auto instance = ::ndk::SharedRefBase::make<DnsResolverService>();
+    return *instance;
+}
+
 binder_status_t DnsResolverService::start() {
     // TODO: Add disableBackgroundScheduling(true) after libbinder_ndk support it. b/126506010
     // NetdNativeService does call disableBackgroundScheduling currently, so it is fine now.
-    std::shared_ptr<DnsResolverService> resolverService =
-            ::ndk::SharedRefBase::make<DnsResolverService>();
+    DnsResolverService& resolverService = getInstance();
     binder_status_t status =
-            AServiceManager_addService(resolverService->asBinder().get(), getServiceName());
+            AServiceManager_addService(resolverService.asBinder().get(), getServiceName());
     if (status != STATUS_OK) {
         return status;
     }
@@ -150,9 +155,10 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
     // check_permission.
     pid_t pid = AIBinder_getCallingPid();
     uid_t uid = AIBinder_getCallingUid();
+    auto callback = mUnstableService->getCallback();
 
     for (const char* permission : permissions) {
-        if (checkCallingPermission(permission, pid, uid)) {
+        if (checkCallingPermission(permission, pid, uid, callback.get())) {
             return ::ndk::ScopedAStatus(AStatus_newOk());
         }
     }
@@ -333,7 +339,7 @@ binder_status_t DnsResolverService::dump(int fd, const char** args, uint32_t num
         }
     }
 
-    *_aidl_return = DnsResolverUnstableService::getInstance().asBinder();
+    *_aidl_return = mUnstableService->asBinder();
     return ::ndk::ScopedAStatus::ok();
 }
 

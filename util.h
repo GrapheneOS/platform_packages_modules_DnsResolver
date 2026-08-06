@@ -22,6 +22,7 @@
 
 #include <netinet/in.h>
 
+#include <aidl/android/net/resolv/unstable/IDnsResolverUnstableCallback.h>
 #include <android-base/properties.h>
 #include <android-modules-utils/sdk_level.h>
 
@@ -56,6 +57,8 @@ inline bool isAtLeastU() {
 
 namespace android {
 namespace net {
-bool checkCallingPermission(const char* permission, pid_t pid, uid_t uid);
+bool checkCallingPermission(
+        const char* permission, pid_t pid, uid_t uid,
+        aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback* callback);
 }
 }  // namespace android

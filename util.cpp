@@ -18,13 +18,18 @@
 #include "util.h"
 #define LOG_TAG "resolv"
 #include <android-base/logging.h>
+
+#include "DnsResolver.h"
+#include "DnsResolverService.h"
 #include "DnsResolverUnstableService.h"
+#include "binder_util.h"
 
 #include <android-base/format.h>
 #include <android-base/parseint.h>
 #include <private/android_filesystem_config.h>  // AID_SYSTEM
 #include <server_configurable_flags/get_flags.h>
 
+using aidl::android::net::resolv::unstable::IDnsResolverUnstableCallback;
 using android::base::ParseInt;
 using server_configurable_flags::GetServerConfigurableFlag;
 
@@ -63,7 +68,8 @@ std::string timestampToString(const std::chrono::system_clock::time_point& ts) {
 
 namespace android {
 namespace net {
-bool checkCallingPermission(const char* permission, pid_t pid, uid_t uid) {
+bool checkCallingPermission(const char* permission, pid_t pid, uid_t uid,
+                            IDnsResolverUnstableCallback* callback) {
     // If the caller is the system UID, don't check permissions.
     // If the caller is root and the system is debuggable, don't check permissions.
     // Otherwise, if the system server's binder thread pool is full, and all the threads are
@@ -78,7 +84,6 @@ bool checkCallingPermission(const char* permission, pid_t pid, uid_t uid) {
         return true;
     }
 
-    auto callback = DnsResolverUnstableService::getInstance().getCallback();
     if (callback == nullptr) {
         LOG(ERROR) << "IDnsResolverUnstable::initialize() not called, can't check permissions";
         return false;
