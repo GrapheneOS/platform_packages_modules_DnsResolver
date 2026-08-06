@@ -22,25 +22,26 @@ version = "0.0.1"
 
 [dependencies]
 android_logger = "0.15.1"
-anyhow = "1.0.102"
-base64 = "0.22.1"
-bytes = "1.11.1"
+anyhow = "1.0.104"
+base64 = "0.23.0"
+bytes = "1.12.1"
 cxx = { version = "1.0.189", optional = true }
 command-fds = "0.3.3"
-futures = "0.3.32"
-libc = "0.2.186"
-log = "0.4.31"
-mockall = "0.14.0"
+futures = "0.3.33"
+libc = "0.2.189"
+log = "0.4.33"
+mockall = "0.15.0"
 nix = { version = "0.31.3", features = ["fs", "net", "uio", "user"] }
 num_enum = "0.7.6"
 rand = { version = "0.9.4", features = ["std", "std_rng"] }
 ring = { version = "0.17.2", features = ["std"] }
 quiche = "0.24.9"
 resolvrs_utils = { path = "lib/resolvrs_utils" }
-socket2 = { version = "0.6.4", features = ["all"] }
+socket2 = { version = "0.6.5", features = ["all"] }
 static_assertions = "1.1.0"
 thiserror = "2.0.18"
-tokio = { version = "1.52.3", features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.53.1", features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7.19"
 url = "2.5.8"
 
 [features]

@@ -5,4 +5,4 @@ edition = "2021"
 
 [dependencies]
 nix = { version = "0.31.3", features = ["fs", "net", "socket", "uio"] }
-tokio = { version = "1.52.3", features = ["net"] }
+tokio = { version = "1.53.1", features = ["net"] }
