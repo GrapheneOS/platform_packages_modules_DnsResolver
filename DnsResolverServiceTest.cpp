@@ -25,6 +25,7 @@
 #include <netdutils/NetNativeTestBase.h>
 #include <private/android_filesystem_config.h>  // AID_SYSTEM, AID_ROOT
 
+#include "DnsResolverUnstableService.h"
 #include "tests/resolv_test_utils.h"
 #include "util.h"
 
@@ -142,6 +143,38 @@ TEST_F(DnsResolverServiceTest, GetUnstableInterface_RootUid) {
         EXPECT_FALSE(status.isOk());
         EXPECT_EQ(EX_SECURITY, status.getExceptionCode());
     }
+}
+
+TEST_F(DnsResolverServiceTest, UninitializedGuard) {
+    auto service = ::ndk::SharedRefBase::make<DnsResolverService>();
+    auto& unstableService = service->getUnstableService();
+
+    EXPECT_FALSE(unstableService.isInitialized());
+
+    // IDnsResolver calls fail with EX_ILLEGAL_STATE before initialization.
+    auto status = service->setDnsForwarding(0, std::nullopt);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(EX_ILLEGAL_STATE, status.getExceptionCode());
+
+    // IDnsResolverUnstable calls fail with EX_ILLEGAL_STATE before initialization.
+    bool isProxyEnabled;
+    status = unstableService.isProxyEnabled(&isProxyEnabled);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_EQ(EX_ILLEGAL_STATE, status.getExceptionCode());
+
+    unstableService.initializeForTest();
+
+    EXPECT_TRUE(unstableService.isInitialized());
+
+    // After initialization, calls on IDnsResolver don't fail with EX_ILLEGAL_STATE.
+    // setDnsForwarding() still returns EX_UNSUPPORTED_OPERATION.
+    status = service->setDnsForwarding(0, std::nullopt);
+    EXPECT_FALSE(status.isOk());
+    EXPECT_NE(EX_ILLEGAL_STATE, status.getExceptionCode());
+
+    // After initialization, calls on IDnsResolverUnstable don't fail with EX_ILLEGAL_STATE.
+    status = unstableService.isProxyEnabled(&isProxyEnabled);
+    EXPECT_TRUE(status.isOk());
 }
 
 }  // namespace net
