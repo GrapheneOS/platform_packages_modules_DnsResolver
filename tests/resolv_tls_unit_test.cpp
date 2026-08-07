@@ -1038,8 +1038,11 @@ class DnsTlsSocketTest : public NetNativeTestBase {
         MOCK_METHOD(void, onResponse, (std::vector<uint8_t>), (override));
     };
 
-    std::unique_ptr<DnsTlsSocket> makeDnsTlsSocket(IDnsTlsSocketObserver* observer) {
-        return std::make_unique<DnsTlsSocket>(this->server, MARK, observer, &this->cache);
+    std::unique_ptr<DnsTlsSocket> makeDnsTlsSocket(
+            IDnsTlsSocketObserver* observer,
+            std::chrono::seconds idleTimeout = DnsTlsSocket::kIdleTimeout) {
+        return std::make_unique<DnsTlsSocket>(this->server, MARK, observer, &this->cache,
+                                              idleTimeout);
     }
 
     void enableAsyncHandshake(const std::unique_ptr<DnsTlsSocket>& socket) {
@@ -1163,6 +1166,59 @@ TEST_F(DnsTlsSocketTest, ShutdownSignalDuringRead) {
     auto delay = after - before;
     LOG(INFO) << "Shutdown took " << delay / std::chrono::nanoseconds{1} << "ns";
     EXPECT_LT(delay, std::chrono::seconds{1});
+}
+
+TEST_F(DnsTlsSocketTest, ReadTimeout) {
+    tls.setSendPartialResponseForTesting(true);
+    ASSERT_TRUE(tls.startServer());
+
+    MockDnsTlsSocketObserver observer;
+    auto socket = makeDnsTlsSocket(&observer, std::chrono::seconds(2));
+
+    EXPECT_TRUE(socket->initialize());
+    EXPECT_TRUE(socket->startHandshake());
+
+    // Send a query. Server sends 2-byte length header and stalls.
+    EXPECT_TRUE(socket->query(1, makeSlice(QUERY)));
+    EXPECT_TRUE(tls.waitForQueries(1));
+
+    // The read thread will block in sslRead with a 2-second timeout.
+    // It should timeout and call onClosed().
+    EXPECT_CALL(observer, onClosed).Times(1);
+
+    // Wait for the timeout to trigger.
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+}
+
+TEST_F(DnsTlsSocketTest, WriteTimeout) {
+    tls.setSendPartialResponseForTesting(true);
+    ASSERT_TRUE(tls.startServer());
+
+    MockDnsTlsSocketObserver observer;
+    auto socket = makeDnsTlsSocket(&observer, std::chrono::seconds(2));
+
+    EXPECT_TRUE(socket->initialize());
+    EXPECT_TRUE(socket->startHandshake());
+
+    // Send a query. Server sends 2-byte length header and stalls (stops reading).
+    EXPECT_TRUE(socket->query(1, makeSlice(QUERY)));
+    EXPECT_TRUE(tls.waitForQueries(1));
+
+    // Send queries until the socket blocks on write.
+    std::vector<uint8_t> largeQuery(60000, 0);
+
+    // Since sslWrite has a 2-second timeout now, it should timeout and call onClosed().
+    EXPECT_CALL(observer, onClosed).Times(1);
+
+    // Keep sending queries in a loop until it blocks or times out.
+    for (int i = 2; i < 20; ++i) {
+        if (!socket->query(i, makeSlice(largeQuery))) {
+            break;
+        }
+    }
+
+    // Wait for the timeout to trigger.
+    std::this_thread::sleep_for(std::chrono::seconds(3));
 }
 
 } // end of namespace net
