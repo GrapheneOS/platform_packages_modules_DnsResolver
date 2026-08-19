@@ -148,6 +148,7 @@ void DnsResponderClient::SetupDNSServers(unsigned numServers, const std::vector<
                                          std::vector<std::unique_ptr<test::DNSResponder>>* dns,
                                          std::vector<std::string>* servers) {
     const char* listenSrv = "53";
+    disableProxyForTest();
     dns->resize(numServers);
     servers->resize(numServers);
     for (unsigned i = 0; i < numServers; ++i) {
@@ -236,7 +237,39 @@ void DnsResponderClient::SetUp() {
     SetupOemNetwork(TEST_NETID);
 }
 
+void DnsResponderClient::disableProxyForTest() {
+    if (mDnsResolvUnstableSrv != nullptr) {
+        if (!mProxyStateChanged) {
+            mDnsResolvUnstableSrv->isProxyEnabled(&mWasProxyEnabled);
+            mProxyStateChanged = true;
+        }
+        mDnsResolvUnstableSrv->disableProxyForTest();
+    }
+}
+
+void DnsResponderClient::enableProxyForTest() {
+    if (mDnsResolvUnstableSrv != nullptr) {
+        if (!mProxyStateChanged) {
+            mDnsResolvUnstableSrv->isProxyEnabled(&mWasProxyEnabled);
+            mProxyStateChanged = true;
+        }
+        mDnsResolvUnstableSrv->enableProxyForTest();
+    }
+}
+
+void DnsResponderClient::restoreProxy() {
+    if (mProxyStateChanged && mDnsResolvUnstableSrv != nullptr) {
+        if (mWasProxyEnabled) {
+            mDnsResolvUnstableSrv->enableProxyForTest();
+        } else {
+            mDnsResolvUnstableSrv->disableProxyForTest();
+        }
+        mProxyStateChanged = false;
+    }
+}
+
 void DnsResponderClient::TearDown() {
+    restoreProxy();
     TearDownOemNetwork(TEST_NETID);
 }
 

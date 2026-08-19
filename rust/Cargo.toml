@@ -76,3 +76,9 @@ unusual-byte-groupings = "allow"
 upper-case-acronyms = "allow"
 uninlined_format_args = "allow"
 undocumented_unsafe_blocks = "deny"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

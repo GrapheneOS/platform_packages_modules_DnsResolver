@@ -153,9 +153,9 @@ class DnsResponderClient {
     // Return a default resolver configuration for opportunistic mode.
     static aidl::android::net::ResolverParamsParcel GetDefaultResolverParamsParcel();
 
-    static void SetupDNSServers(unsigned numServers, const std::vector<Mapping>& mappings,
-                                std::vector<std::unique_ptr<test::DNSResponder>>* dns,
-                                std::vector<std::string>* servers);
+    void SetupDNSServers(unsigned numServers, const std::vector<Mapping>& mappings,
+                         std::vector<std::unique_ptr<test::DNSResponder>>* dns,
+                         std::vector<std::string>* servers);
 
     // Returns 0 on success and a negative value on failure.
     int SetupOemNetwork(int oemNetId);
@@ -170,9 +170,16 @@ class DnsResponderClient {
     }
     aidl::android::net::INetd* netdService() const { return mNetdSrv.get(); }
 
+    void disableProxyForTest();
+    void enableProxyForTest();
+    void restoreProxy();
+    bool isProxyStateChanged() const { return mProxyStateChanged; }
+
   private:
     std::shared_ptr<aidl::android::net::INetd> mNetdSrv;
     std::shared_ptr<aidl::android::net::IDnsResolver> mDnsResolvSrv;
     std::shared_ptr<aidl::android::net::resolv::unstable::IDnsResolverUnstable>
             mDnsResolvUnstableSrv;
+    bool mProxyStateChanged = false;
+    bool mWasProxyEnabled = false;
 };

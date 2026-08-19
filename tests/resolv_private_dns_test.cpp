@@ -278,6 +278,7 @@ class BasePrivateDnsTest : public BaseTest {
         mDohProbeTimeoutScopedProp = std::make_unique<ScopedSystemProperties>(
                 kDohProbeTimeoutFlag, std::to_string(expectedProbeTimeout));
         BaseTest::SetUp();
+        mDnsClient.disableProxyForTest();
 
         static const std::vector<DnsRecord> records = {
                 {kQueryHostname, ns_type::ns_t_a, kQueryAnswerA},

@@ -32,9 +32,9 @@ using GetDnsMarkCallback = std::function<uint32_t(uint32_t netId, uint32_t uid)>
 using GetNameServersCallback =
         std::function<std::unique_ptr<std::vector<std::string>>(uint32_t netId)>;
 
-struct OpaqueServer;
+struct FfiServer;
 
-// Thread-safety: All access to OpaqueServer is completely thread-safe.
+// Thread-safety: All access to FfiServer is completely thread-safe.
 class DnsProxy {
   public:
     DnsProxy();
@@ -48,7 +48,7 @@ class DnsProxy {
     int stopDnsForwarding(uint32_t ifindex);
 
   private:
-    rust::Box<OpaqueServer> mServer;
+    rust::Box<FfiServer> mServer;
 };
 }  // namespace dns_proxy_ffi
 }  // namespace net

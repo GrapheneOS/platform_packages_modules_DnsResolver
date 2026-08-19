@@ -16,13 +16,12 @@
 
 //! DNS Proxy C FFI.
 
-use crate::dns_proxy::server::{NetworkContext, Server, UpstreamConfig};
+use crate::dns_proxy::server::{CppCallbacks, Server, UpstreamConfig};
 use cxx::UniquePtr;
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 #[cxx::bridge(namespace = "android::net::dns_proxy_ffi")]
-#[allow(clippy::needless_maybe_sized)]
 mod cpp2rust {
     unsafe extern "C++" {
         include!("rust/src/dns_proxy/net_context_client.h");
@@ -43,18 +42,18 @@ mod cpp2rust {
         ) -> UniquePtr<CxxVector<CxxString>>;
     }
     extern "Rust" {
-        type OpaqueServer;
+        type FfiServer;
 
         fn ffi_proxy_server_new(
             get_dns_mark_cb: UniquePtr<GetDnsMarkCallback>,
             get_name_servers_cb: UniquePtr<GetNameServersCallback>,
-        ) -> Box<OpaqueServer>;
+        ) -> Box<FfiServer>;
 
-        fn enable(self: &mut OpaqueServer) -> i32;
-        fn disable(self: &mut OpaqueServer) -> i32;
-        fn is_enabled(self: &OpaqueServer) -> bool;
-        fn configure_forwarding(self: &OpaqueServer, ifindex: u32, netid: u32, uid: u32) -> i32;
-        fn stop_forwarding(self: &OpaqueServer, ifindex: u32) -> i32;
+        fn enable(self: &mut FfiServer) -> i32;
+        fn disable(self: &mut FfiServer) -> i32;
+        fn is_enabled(self: &FfiServer) -> bool;
+        fn configure_forwarding(self: &mut FfiServer, ifindex: u32, netid: u32, uid: u32) -> i32;
+        fn stop_forwarding(self: &mut FfiServer, ifindex: u32) -> i32;
     }
 }
 
@@ -71,12 +70,12 @@ unsafe impl Send for cpp2rust::GetNameServersCallback {}
 // threads: no usage of thread-local resources.
 unsafe impl Sync for cpp2rust::GetNameServersCallback {}
 
-struct ResolverCallbacks {
+struct FfiCppCallbacks {
     get_dns_mark_cb: UniquePtr<cpp2rust::GetDnsMarkCallback>,
     get_name_servers_cb: UniquePtr<cpp2rust::GetNameServersCallback>,
 }
 
-impl ResolverCallbacks {
+impl FfiCppCallbacks {
     fn new(
         get_dns_mark_cb: UniquePtr<cpp2rust::GetDnsMarkCallback>,
         get_name_servers_cb: UniquePtr<cpp2rust::GetNameServersCallback>,
@@ -87,7 +86,7 @@ impl ResolverCallbacks {
     }
 }
 
-impl NetworkContext for ResolverCallbacks {
+impl CppCallbacks for FfiCppCallbacks {
     fn get_dns_mark(&self, upstream: &UpstreamConfig) -> u32 {
         let cb = self.get_dns_mark_cb.as_ref().unwrap();
         cpp2rust::get_dns_mark(cb, upstream.netid, upstream.uid)
@@ -110,111 +109,40 @@ impl NetworkContext for ResolverCallbacks {
     }
 }
 
-impl NetworkContext for Arc<ResolverCallbacks> {
-    fn get_dns_mark(&self, upstream: &UpstreamConfig) -> u32 {
-        self.as_ref().get_dns_mark(upstream)
-    }
-
-    fn get_name_servers(&self, upstream: &UpstreamConfig) -> Vec<IpAddr> {
-        self.as_ref().get_name_servers(upstream)
-    }
-}
-
-pub trait IntoErrorCode {
-    fn into_error_code(self) -> i32;
-}
-
-impl<T> IntoErrorCode for anyhow::Result<T> {
-    fn into_error_code(self) -> i32 {
-        match self {
-            Ok(_) => 0,
-            Err(_) => -121, // EREMOTEIO
-        }
-    }
-}
-
-#[derive(Default)]
-struct ServerState {
-    server: Option<Server>,
-    is_enabled: bool,
-}
-
-struct OpaqueServer {
-    callbacks: Arc<ResolverCallbacks>,
-    state: Mutex<ServerState>,
+/// A concrete instance of `Server` specific to Android's DnsResolver.
+///
+/// Because we expect methods to be called over a binder thread pool, we have to ensure that access
+/// to this struct is thread-safe, so we wrap access to `Server` in a `Mutex`.
+struct FfiServer {
+    server: Mutex<Server<FfiCppCallbacks>>,
 }
 
 fn ffi_proxy_server_new(
     get_dns_mark_cb: UniquePtr<cpp2rust::GetDnsMarkCallback>,
     get_name_servers_cb: UniquePtr<cpp2rust::GetNameServersCallback>,
-) -> Box<OpaqueServer> {
-    let callbacks = Arc::new(ResolverCallbacks::new(get_dns_mark_cb, get_name_servers_cb));
-    Box::new(OpaqueServer { callbacks, state: Mutex::new(ServerState::default()) })
+) -> Box<FfiServer> {
+    let callbacks = FfiCppCallbacks::new(get_dns_mark_cb, get_name_servers_cb);
+    Box::new(FfiServer { server: Mutex::new(Server::new(callbacks, 53)) })
 }
 
-impl OpaqueServer {
+impl FfiServer {
     fn enable(&mut self) -> i32 {
-        let mut state = self.state.lock().unwrap();
-        state.is_enabled = true;
-        let res: anyhow::Result<()> = if state.server.is_none() {
-            match Server::open(self.callbacks.clone()) {
-                Ok(server) => {
-                    state.server = Some(server);
-                    Ok(())
-                }
-                Err(e) => Err(e),
-            }
-        } else {
-            Ok(())
-        };
-        if let Err(e) = &res {
-            log::error!("ffi_enable(): {e}");
-        }
-        res.into_error_code()
+        self.server.lock().unwrap().enable()
     }
 
     fn disable(&mut self) -> i32 {
-        let mut state = self.state.lock().unwrap();
-        state.is_enabled = false;
-        if let Some(server) = state.server.take() {
-            server.stop();
-        }
-        0
+        self.server.lock().unwrap().disable()
     }
 
     fn is_enabled(&self) -> bool {
-        self.state.lock().unwrap().is_enabled
+        self.server.lock().unwrap().is_enabled()
     }
 
     fn configure_forwarding(&self, ifindex: u32, netid: u32, uid: u32) -> i32 {
-        let state = self.state.lock().unwrap();
-        let res = match state.server.as_ref() {
-            Some(server) => server.configure_dns_forwarding(ifindex, netid, uid),
-            None => Err(anyhow::anyhow!("server not bound")),
-        };
-        if let Err(e) = &res {
-            log::error!(
-                "ffi_configure_forwarding(ifindex={ifindex}, netid={netid}, uid={uid}): {e}"
-            );
-        }
-        res.into_error_code()
+        self.server.lock().unwrap().configure_forwarding(ifindex, netid, uid)
     }
 
     fn stop_forwarding(&self, ifindex: u32) -> i32 {
-        let state = self.state.lock().unwrap();
-        let res = match state.server.as_ref() {
-            Some(server) => server.stop_forwarding(ifindex),
-            None => Err(anyhow::anyhow!("server not bound")),
-        };
-        if let Err(e) = &res {
-            log::error!("ffi_stop_forwarding(ifindex={ifindex}): {e}");
-        }
-        res.into_error_code()
-    }
-}
-
-impl Drop for OpaqueServer {
-    fn drop(&mut self) {
-        self.disable();
+        self.server.lock().unwrap().stop_forwarding(ifindex)
     }
 }

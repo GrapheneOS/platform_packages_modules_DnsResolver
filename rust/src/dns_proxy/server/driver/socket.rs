@@ -14,31 +14,40 @@
  * limitations under the License.
  */
 
-use anyhow::ensure;
 use anyhow::Context;
 use anyhow::Result;
+use anyhow::ensure;
 use nix::cmsg_space;
+use nix::errno::Errno;
 use nix::libc::in6_pktinfo;
-use nix::sys::socket::recv;
-use nix::sys::socket::recvmsg;
-use nix::sys::socket::sendmsg;
-use nix::sys::socket::setsockopt;
-use nix::sys::socket::sockopt::Ipv6RecvPacketInfo;
 use nix::sys::socket::ControlMessage;
 use nix::sys::socket::ControlMessageOwned;
 use nix::sys::socket::MsgFlags;
 use nix::sys::socket::RecvMsg;
 use nix::sys::socket::SockaddrLike;
+use nix::sys::socket::recv;
+use nix::sys::socket::recvmsg;
+use nix::sys::socket::sendmsg;
+use nix::sys::socket::setsockopt;
+use nix::sys::socket::sockopt::Ipv6RecvPacketInfo;
 use std::io::IoSlice;
 use std::io::IoSliceMut;
 use std::net::Ipv6Addr;
 use std::net::SocketAddrV6;
 use std::ops::DerefMut;
+use std::os::fd::AsRawFd;
+use std::os::fd::RawFd;
 use tokio::net::UdpSocket;
 
 /// A UDP socket that can receive packets with their destination interface index.
 pub struct UdpServerSocket {
     socket: UdpSocket,
+}
+
+impl AsRawFd for UdpServerSocket {
+    fn as_raw_fd(&self) -> RawFd {
+        self.socket.as_raw_fd()
+    }
 }
 
 impl UdpServerSocket {
@@ -77,6 +86,7 @@ impl UdpServerSocket {
                     None
                 }
             })
+            .ok_or(Errno::ENOMSG)
             .context("No Ipv6PacketInfo found in cmsgs.")?;
 
         let addr = msg.address.map(SocketAddrV6::from).unwrap();
