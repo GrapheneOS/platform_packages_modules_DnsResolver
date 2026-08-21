@@ -289,6 +289,9 @@ impl<T: CppCallbacks> Driver<T> {
     }
 
     async fn drive_once(&mut self) -> LoopStatus {
+        // std::future::pending().await is a lightweight way to avoid ever waking up these two
+        // branches in the case that our socket is ever None (i.e. there was a failure in
+        // configure_forwarding() or stop_forwarding() which required us to close the sockets)
         let tcp_accept = async {
             match &self.downstream_tcp_socket {
                 Some(TcpSocket::Listening(listener)) => listener.accept().await,
@@ -311,6 +314,10 @@ impl<T: CppCallbacks> Driver<T> {
                             // T> and cannot be handled with `?`. However if it fails, it likely
                             // means the reader end is dead, in which case command_rx.recv() will
                             // bail on the next iteration of the loop.
+                            #[cfg(any(test, feature = "ffi-test-only"))]
+                            Command::PanicForTest { .. } => {
+                                panic!("explicit test panic in driver thread");
+                            }
                             #[cfg(test)]
                             Command::DeadlockForTest { entered_barrier, unblock_rx, .. } => {
                                 entered_barrier.wait();

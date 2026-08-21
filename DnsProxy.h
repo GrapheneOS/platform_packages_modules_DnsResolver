@@ -46,6 +46,9 @@ class DnsProxy {
     bool isProxyEnabled() const;
     int configureDnsForwarding(uint32_t ifindex, uint32_t netid, uint32_t uid);
     int stopDnsForwarding(uint32_t ifindex);
+#if defined(DNS_PROXY_FFI_TEST)
+    int panicForTest();
+#endif
 
   private:
     rust::Box<FfiServer> mServer;

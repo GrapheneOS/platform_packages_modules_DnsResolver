@@ -77,6 +77,12 @@ pub enum Command {
         /// Sender to block the calling/binder thread until the command has been processed.
         status_tx: std::sync::mpsc::SyncSender<Result<()>>,
     },
+    #[cfg(any(test, feature = "ffi-test-only"))]
+    /// Cause driver thread to panic (for testing).
+    PanicForTest {
+        /// Sender to block the calling thread until the command has been processed.
+        status_tx: std::sync::mpsc::SyncSender<Result<()>>,
+    },
     #[cfg(test)]
     /// Cause driver thread to block until unblocked (for testing).
     DeadlockForTest {
@@ -202,19 +208,20 @@ impl ServerRuntime {
         let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<Result<()>>(1);
         let (command_tx, command_rx) = mpsc::channel::<Command>(1);
 
-        let join_handle = thread::spawn(move || {
-            runtime.block_on(async move {
-                match Driver::new(command_rx, udp_socket, tcp_socket, cpp_callbacks) {
-                    Ok(driver) => {
-                        let _ = init_tx.send(Ok(()));
-                        driver.drive().await;
+        let join_handle =
+            thread::Builder::new().name("dns_proxy".to_string()).spawn(move || {
+                runtime.block_on(async move {
+                    match Driver::new(command_rx, udp_socket, tcp_socket, cpp_callbacks) {
+                        Ok(driver) => {
+                            let _ = init_tx.send(Ok(()));
+                            driver.drive().await;
+                        }
+                        Err(e) => {
+                            let _ = init_tx.send(Err(e));
+                        }
                     }
-                    Err(e) => {
-                        let _ = init_tx.send(Err(e));
-                    }
-                }
-            });
-        });
+                });
+            })?;
         let status = init_rx
             .recv_timeout(CHANNEL_TIMEOUT)
             .expect("timed out waiting for server thread initialization");
@@ -223,6 +230,12 @@ impl ServerRuntime {
             return Err(e).context("initializing server thread");
         }
         Ok(Self { state: Some(ServerRuntimeState { command_tx, join_handle }) })
+    }
+
+    #[cfg(any(test, feature = "ffi-test-only"))]
+    /// Cause driver thread to panic (for testing).
+    pub fn panic_for_test(&mut self) -> Result<()> {
+        self.send_command(|status_tx| Command::PanicForTest { status_tx }).context("panic_for_test")
     }
 
     #[cfg(test)]
@@ -349,6 +362,11 @@ impl<C: CppCallbacks> Server<C> {
         self.is_enabled
     }
 
+    #[cfg(any(test, feature = "ffi-test-only"))]
+    pub fn panic_for_test(&mut self) -> i32 {
+        self.with_runtime(|| "panic_for_test()", |runtime| runtime.panic_for_test())
+    }
+
     pub fn configure_forwarding(&mut self, ifindex: u32, netid: u32, uid: u32) -> i32 {
         self.with_runtime(
             || format!("configure_forwarding(ifindex={ifindex}, netid={netid}, uid={uid})"),
@@ -459,6 +477,28 @@ mod tests {
 
         let generic_err_res: Result<()> = Err(anyhow::anyhow!("generic failure"));
         assert_eq!(generic_err_res.into_error_code(), -libc::ENOTRECOVERABLE);
+    }
+
+    // Android enforces that panics abort the process rather than unwind the stack, but `cargo test`
+    // enforces the opposite. The following unit tests are sufficient for testing that we correctly
+    // panic when detecting a deadlock, but they cannot enforce that the process aborts in the way
+    // they would running in production on Android. DnsProxyTest in dns_proxy_unit_test.cpp is
+    // responsible for testing thread panic behavior.
+
+    #[test]
+    #[cfg(not(target_os = "android"))]
+    #[should_panic(expected = "timed out waiting for thread to join")]
+    fn test_server_deadlock_drop() {
+        let (_unblock_tx, unblock_rx) = std::sync::mpsc::sync_channel(0);
+        let mut server = ServerRuntime::new(MockCppCallbacks::new(), 0).unwrap();
+        let entered_barrier = std::sync::Arc::new(std::sync::Barrier::new(1));
+        // Catch the initial panic from deadlock_for_test() (which panics on command timeout) so
+        // that execution can reach drop(server), verifying that dropping a deadlocked runtime
+        // times out waiting to join the driver thread and panics.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = server.deadlock_for_test(entered_barrier, unblock_rx);
+        }));
+        drop(server);
     }
 
     #[test]

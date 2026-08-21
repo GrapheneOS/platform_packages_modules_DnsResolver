@@ -47,6 +47,7 @@ url = "2.5.8"
 [features]
 default = ["quiche_0_24", "doh", "dns_proxy"]
 android-ffi = ["dep:cxx"]
+ffi-test-only = []
 statslog = []
 quiche_0_24 = []
 doh = []

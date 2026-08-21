@@ -75,6 +75,12 @@ int DnsProxy::stopDnsForwarding(uint32_t ifindex) {
     return mServer->stop_forwarding(ifindex);
 }
 
+#if defined(DNS_PROXY_FFI_TEST)
+int DnsProxy::panicForTest() {
+    return mServer->panic_for_test();
+}
+#endif
+
 }  // namespace dns_proxy_ffi
 }  // namespace net
 }  // namespace android
