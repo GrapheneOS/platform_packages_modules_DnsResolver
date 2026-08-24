@@ -37,7 +37,7 @@ struct FfiServer;
 // Thread-safety: All access to FfiServer is completely thread-safe.
 class DnsProxy {
   public:
-    DnsProxy();
+    explicit DnsProxy(uint16_t port);
     DnsProxy(DnsProxy const&) = delete;
     void operator=(DnsProxy const&) = delete;
 

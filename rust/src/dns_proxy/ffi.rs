@@ -47,6 +47,7 @@ mod cpp2rust {
         fn ffi_proxy_server_new(
             get_dns_mark_cb: UniquePtr<GetDnsMarkCallback>,
             get_name_servers_cb: UniquePtr<GetNameServersCallback>,
+            port: u16,
         ) -> Box<FfiServer>;
 
         fn enable(self: &mut FfiServer) -> i32;
@@ -120,9 +121,10 @@ struct FfiServer {
 fn ffi_proxy_server_new(
     get_dns_mark_cb: UniquePtr<cpp2rust::GetDnsMarkCallback>,
     get_name_servers_cb: UniquePtr<cpp2rust::GetNameServersCallback>,
+    port: u16,
 ) -> Box<FfiServer> {
     let callbacks = FfiCppCallbacks::new(get_dns_mark_cb, get_name_servers_cb);
-    Box::new(FfiServer { server: Mutex::new(Server::new(callbacks, 53)) })
+    Box::new(FfiServer { server: Mutex::new(Server::new(callbacks, port)) })
 }
 
 impl FfiServer {

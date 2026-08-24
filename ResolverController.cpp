@@ -170,7 +170,8 @@ int getDnsInfo(unsigned netId, std::vector<std::string>* servers, std::vector<st
 ResolverController::ResolverController()
     : mDns64Configuration(make_shared<Dns64Configuration>(
               gResNetdCallbacks.get_network_context,
-              std::bind(sendNat64PrefixEvent, std::placeholders::_1))) {}
+              std::bind(sendNat64PrefixEvent, std::placeholders::_1))),
+      mDnsProxy(53) {}
 
 void ResolverController::destroyNetworkCache(unsigned netId) {
     LOG(VERBOSE) << __func__ << ": netId = " << netId;
