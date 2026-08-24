@@ -27,9 +27,11 @@ use std::thread;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+#[cfg(not(test))]
 const CHANNEL_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const CHANNEL_TIMEOUT: Duration = Duration::from_secs(1);
 const RETRY_DURATION: Duration = Duration::from_millis(10);
-const COMMAND_CHANNEL_CAPACITY: usize = 100;
 
 mod driver;
 use driver::Driver;
@@ -73,6 +75,16 @@ pub enum Command {
         /// The ifindex of the downstream interface.
         ifindex: u32,
         /// Sender to block the calling/binder thread until the command has been processed.
+        status_tx: std::sync::mpsc::SyncSender<Result<()>>,
+    },
+    #[cfg(test)]
+    /// Cause driver thread to block until unblocked (for testing).
+    DeadlockForTest {
+        /// Barrier signaled when the driver thread has entered the deadlocked state.
+        entered_barrier: std::sync::Arc<std::sync::Barrier>,
+        /// Receiver to unblock the deadlock when tests are done.
+        unblock_rx: std::sync::mpsc::Receiver<()>,
+        /// Sender to block the calling thread until the command has been processed.
         status_tx: std::sync::mpsc::SyncSender<Result<()>>,
     },
 }
@@ -160,39 +172,6 @@ impl<T> JoinHandleExt for thread::JoinHandle<T> {
     }
 }
 
-pub trait SenderExt<T> {
-    fn blocking_send_timeout(
-        &self,
-        value: T,
-        timeout: Duration,
-    ) -> std::result::Result<(), mpsc::error::SendError<T>>;
-}
-
-impl<T> SenderExt<T> for mpsc::Sender<T> {
-    fn blocking_send_timeout(
-        &self,
-        mut value: T,
-        timeout: Duration,
-    ) -> std::result::Result<(), mpsc::error::SendError<T>> {
-        let start = std::time::Instant::now();
-        loop {
-            match self.try_send(value) {
-                Ok(()) => return Ok(()),
-                Err(mpsc::error::TrySendError::Full(v)) => {
-                    value = v;
-                    if start.elapsed() >= timeout {
-                        panic!("timed out sending command to server thread");
-                    }
-                    thread::sleep(RETRY_DURATION);
-                }
-                Err(mpsc::error::TrySendError::Closed(v)) => {
-                    return Err(mpsc::error::SendError(v));
-                }
-            }
-        }
-    }
-}
-
 /// Manages the lifetime of and communication with the executor thread which owns `Driver`.
 #[derive(Debug)]
 pub struct ServerRuntime {
@@ -221,7 +200,7 @@ impl ServerRuntime {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
 
         let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<Result<()>>(1);
-        let (command_tx, command_rx) = mpsc::channel::<Command>(COMMAND_CHANNEL_CAPACITY);
+        let (command_tx, command_rx) = mpsc::channel::<Command>(1);
 
         let join_handle = thread::spawn(move || {
             runtime.block_on(async move {
@@ -246,7 +225,22 @@ impl ServerRuntime {
         Ok(Self { state: Some(ServerRuntimeState { command_tx, join_handle }) })
     }
 
-    pub fn configure_forwarding(&self, ifindex: u32, netid: u32, uid: u32) -> Result<()> {
+    #[cfg(test)]
+    /// Cause driver thread to block until unblocked (for testing).
+    pub fn deadlock_for_test(
+        &mut self,
+        entered_barrier: std::sync::Arc<std::sync::Barrier>,
+        unblock_rx: std::sync::mpsc::Receiver<()>,
+    ) -> Result<()> {
+        self.send_command(|status_tx| Command::DeadlockForTest {
+            entered_barrier,
+            unblock_rx,
+            status_tx,
+        })
+        .context("deadlock_for_test")
+    }
+
+    pub fn configure_forwarding(&mut self, ifindex: u32, netid: u32, uid: u32) -> Result<()> {
         self.send_command(|status_tx| Command::ConfigureForwarding {
             ifindex,
             netid,
@@ -256,23 +250,20 @@ impl ServerRuntime {
         .context("configure_forwarding")
     }
 
-    pub fn stop_forwarding(&self, ifindex: u32) -> Result<()> {
+    pub fn stop_forwarding(&mut self, ifindex: u32) -> Result<()> {
         self.send_command(|status_tx| Command::StopForwarding { ifindex, status_tx })
             .context("stop_forwarding")
     }
 
     fn send_command(
-        &self,
+        &mut self,
         make_cmd: impl FnOnce(std::sync::mpsc::SyncSender<Result<()>>) -> Command,
     ) -> Result<()> {
         // expect instead of returning an error because state should only be None when dropping.
         let state = self.state.as_ref().expect("sent a command while server was dropped");
         let (status_tx, status_rx) = std::sync::mpsc::sync_channel(1);
         let cmd = make_cmd(status_tx);
-        state
-            .command_tx
-            .blocking_send_timeout(cmd, CHANNEL_TIMEOUT)
-            .expect("failed to send command to server thread");
+        state.command_tx.try_send(cmd).expect("failed to send command to server thread");
         status_rx
             .recv_timeout(CHANNEL_TIMEOUT)
             .expect("failed to receive response from server thread")
@@ -359,25 +350,32 @@ impl<C: CppCallbacks> Server<C> {
     }
 
     pub fn configure_forwarding(&mut self, ifindex: u32, netid: u32, uid: u32) -> i32 {
-        let res = match &mut self.runtime {
-            Some(runtime) => runtime.configure_forwarding(ifindex, netid, uid),
-            None => Err(anyhow::Error::from(Errno::ENETDOWN)).context("Server not enabled"),
-        };
-        if let Err(e) = &res {
-            log::error!(
-                "Server::configure_forwarding(ifindex={ifindex}, netid={netid}, uid={uid}): {e:#}"
-            );
-        }
-        res.into_error_code()
+        self.with_runtime(
+            || format!("configure_forwarding(ifindex={ifindex}, netid={netid}, uid={uid})"),
+            |runtime| runtime.configure_forwarding(ifindex, netid, uid),
+        )
     }
 
     pub fn stop_forwarding(&mut self, ifindex: u32) -> i32 {
+        self.with_runtime(
+            || format!("stop_forwarding(ifindex={ifindex})"),
+            |runtime| runtime.stop_forwarding(ifindex),
+        )
+    }
+
+    fn with_runtime<Log, Display, Operation>(&mut self, fn_name: Log, f: Operation) -> i32
+    where
+        Log: FnOnce() -> Display,
+        Display: std::fmt::Display,
+        Operation: FnOnce(&mut ServerRuntime) -> Result<()>,
+    {
         let res = match &mut self.runtime {
-            Some(runtime) => runtime.stop_forwarding(ifindex),
+            Some(runtime) => f(runtime),
             None => Err(anyhow::Error::from(Errno::ENETDOWN)).context("Server not enabled"),
         };
         if let Err(e) = &res {
-            log::error!("Server::stop_forwarding(ifindex={ifindex}): {e:#}");
+            let fn_name = fn_name();
+            log::error!("Server::{fn_name}: {e:#}");
         }
         res.into_error_code()
     }
@@ -396,7 +394,7 @@ mod tests {
 
     #[test]
     fn test_server_try_one_config() {
-        let server = ServerRuntime::new(MockCppCallbacks::new(), 0).unwrap();
+        let mut server = ServerRuntime::new(MockCppCallbacks::new(), 0).unwrap();
 
         server.configure_forwarding(1, 100, 1000).unwrap();
         server.stop_forwarding(1).unwrap();
@@ -404,7 +402,7 @@ mod tests {
 
     #[test]
     fn test_server_try_two_configs() {
-        let server = ServerRuntime::new(MockCppCallbacks::new(), 0).unwrap();
+        let mut server = ServerRuntime::new(MockCppCallbacks::new(), 0).unwrap();
 
         server.configure_forwarding(1, 100, 1000).unwrap();
         server.configure_forwarding(2, 100, 1000).unwrap();
@@ -415,7 +413,7 @@ mod tests {
 
     #[test]
     fn test_server_try_removing_bad_ifindex() {
-        let server = ServerRuntime::new(MockCppCallbacks::new(), 0).unwrap();
+        let mut server = ServerRuntime::new(MockCppCallbacks::new(), 0).unwrap();
 
         server.configure_forwarding(1, 100, 1000).unwrap();
 
@@ -461,5 +459,14 @@ mod tests {
 
         let generic_err_res: Result<()> = Err(anyhow::anyhow!("generic failure"));
         assert_eq!(generic_err_res.into_error_code(), -libc::ENOTRECOVERABLE);
+    }
+
+    #[test]
+    #[should_panic(expected = "failed to receive response from server thread")]
+    fn test_server_deadlock() {
+        let mut server = ServerRuntime::new(MockCppCallbacks::new(), 0).unwrap();
+        let (_unblock_tx, unblock_rx) = std::sync::mpsc::sync_channel(0);
+        let entered_barrier = std::sync::Arc::new(std::sync::Barrier::new(1));
+        let _ = server.deadlock_for_test(entered_barrier, unblock_rx);
     }
 }

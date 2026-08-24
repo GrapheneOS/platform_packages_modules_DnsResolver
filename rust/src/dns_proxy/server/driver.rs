@@ -311,6 +311,11 @@ impl<T: CppCallbacks> Driver<T> {
                             // T> and cannot be handled with `?`. However if it fails, it likely
                             // means the reader end is dead, in which case command_rx.recv() will
                             // bail on the next iteration of the loop.
+                            #[cfg(test)]
+                            Command::DeadlockForTest { entered_barrier, unblock_rx, .. } => {
+                                entered_barrier.wait();
+                                let _ = unblock_rx.recv();
+                            }
                             Command::ConfigureForwarding { ifindex, netid, uid, status_tx } => {
                                 let res = self.configure_forwarding(ifindex, netid, uid);
                                 let _ = status_tx.send(res);

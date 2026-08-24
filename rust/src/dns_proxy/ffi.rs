@@ -50,11 +50,11 @@ mod cpp2rust {
             port: u16,
         ) -> Box<FfiServer>;
 
-        fn enable(self: &mut FfiServer) -> i32;
-        fn disable(self: &mut FfiServer) -> i32;
+        fn enable(self: &FfiServer) -> i32;
+        fn disable(self: &FfiServer) -> i32;
         fn is_enabled(self: &FfiServer) -> bool;
-        fn configure_forwarding(self: &mut FfiServer, ifindex: u32, netid: u32, uid: u32) -> i32;
-        fn stop_forwarding(self: &mut FfiServer, ifindex: u32) -> i32;
+        fn configure_forwarding(self: &FfiServer, ifindex: u32, netid: u32, uid: u32) -> i32;
+        fn stop_forwarding(self: &FfiServer, ifindex: u32) -> i32;
     }
 }
 
@@ -128,11 +128,11 @@ fn ffi_proxy_server_new(
 }
 
 impl FfiServer {
-    fn enable(&mut self) -> i32 {
+    fn enable(&self) -> i32 {
         self.server.lock().unwrap().enable()
     }
 
-    fn disable(&mut self) -> i32 {
+    fn disable(&self) -> i32 {
         self.server.lock().unwrap().disable()
     }
 
