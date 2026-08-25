@@ -50,9 +50,10 @@ std::unique_ptr<std::vector<std::string>> getNameServers(uint32_t netId) {
     return std::make_unique<std::vector<std::string>>(std::move(res_servers));
 }
 
-DnsProxy::DnsProxy()
+DnsProxy::DnsProxy(uint16_t port)
     : mServer(ffi_proxy_server_new(std::make_unique<GetDnsMarkCallback>(getDnsMark),
-                                   std::make_unique<GetNameServersCallback>(getNameServers))) {}
+                                   std::make_unique<GetNameServersCallback>(getNameServers),
+                                   port)) {}
 
 int DnsProxy::enable() {
     return mServer->enable();
