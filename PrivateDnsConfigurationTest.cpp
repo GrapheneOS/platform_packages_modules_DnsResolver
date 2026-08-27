@@ -590,6 +590,99 @@ TEST_P(PrivateDnsConfigurationTest, SetQueryParamsAssignments) {
     EXPECT_TRUE(storedAssignments.empty());
 }
 
+TEST_P(PrivateDnsConfigurationTest, GetConfigIds_DefaultAndCleared) {
+    // When no query params assignments are configured in the system, returns kLegacyConfigId.
+    EXPECT_EQ(mPdc.getConfigIds(mNetId, /*uid=*/1500), std::vector<unsigned>{kLegacyConfigId});
+
+    const std::vector<QueryParamsAssignmentParcel>& assignments = {
+            {.startUid = 1000,
+             .endUid = 2000,
+             .priority = ConfigPriority::PRIORITY_USER,
+             .configId = 1}};
+    EXPECT_EQ(mPdc.setQueryParamsAssignmentsForNetwork(mNetId, assignments), 0);
+    EXPECT_EQ(mPdc.getConfigIds(mNetId, /*uid=*/1500), std::vector<unsigned>{1});
+
+    // When network assignments are cleared, returns kLegacyConfigId if mQueryParamsAssignments
+    // becomes empty.
+    mPdc.clear(mNetId);
+    EXPECT_EQ(mPdc.getConfigIds(mNetId, /*uid=*/1500), std::vector<unsigned>{kLegacyConfigId});
+}
+
+TEST_P(PrivateDnsConfigurationTest, GetConfigIds_UidMatching) {
+    const std::vector<QueryParamsAssignmentParcel>& assignments = {
+            {.startUid = 1000,
+             .endUid = 2000,
+             .priority = ConfigPriority::PRIORITY_USER,
+             .configId = 1},
+            {.startUid = 3000,
+             .endUid = 4000,
+             .priority = ConfigPriority::PRIORITY_APP,
+             .configId = 2}};
+    EXPECT_EQ(mPdc.setQueryParamsAssignmentsForNetwork(mNetId, assignments), 0);
+
+    // UID 1500 matches configId 1
+    EXPECT_EQ(mPdc.getConfigIds(mNetId, /*uid=*/1500), std::vector<unsigned>{1});
+
+    // UID 3500 matches configId 2
+    EXPECT_EQ(mPdc.getConfigIds(mNetId, /*uid=*/3500), std::vector<unsigned>{2});
+
+    // Unmatched UID 5000 returns empty vector in multi-configuration flow
+    EXPECT_EQ(mPdc.getConfigIds(mNetId, /*uid=*/5000), std::vector<unsigned>{});
+}
+
+TEST_P(PrivateDnsConfigurationTest, GetConfigIds_PriorityOrder) {
+    // Overlapping assignments with different priorities:
+    // PRIORITY_USER (1000-2000) overrides PRIORITY_DEVICE (0-99999) for UID 1500.
+    // UID 5000 falls back to PRIORITY_DEVICE.
+    const std::vector<QueryParamsAssignmentParcel>& overlappingAssignments = {
+            {.startUid = 1000,
+             .endUid = 2000,
+             .priority = ConfigPriority::PRIORITY_USER,
+             .configId = 1},
+            {.startUid = 0,
+             .endUid = 99999,
+             .priority = ConfigPriority::PRIORITY_DEVICE,
+             .configId = 2}};
+    EXPECT_EQ(mPdc.setQueryParamsAssignmentsForNetwork(mNetId, overlappingAssignments), 0);
+    EXPECT_EQ(mPdc.getConfigIds(mNetId, /*uid=*/1500), std::vector<unsigned>{1});
+    EXPECT_EQ(mPdc.getConfigIds(mNetId, /*uid=*/5000), std::vector<unsigned>{2});
+}
+
+TEST_P(PrivateDnsConfigurationTest, GetConfigIds_MultipleConfigsSamePriority) {
+    // Multiple configs matched with the same highest priority:
+    const std::vector<QueryParamsAssignmentParcel>& multiConfigAssignments = {
+            {.startUid = 1000,
+             .endUid = 2000,
+             .priority = ConfigPriority::PRIORITY_USER,
+             .configId = 1},
+            {.startUid = 1000,
+             .endUid = 2000,
+             .priority = ConfigPriority::PRIORITY_USER,
+             .configId = 2},
+            {.startUid = 0,
+             .endUid = 99999,
+             .priority = ConfigPriority::PRIORITY_DEVICE,
+             .configId = 3}};
+    EXPECT_EQ(mPdc.setQueryParamsAssignmentsForNetwork(mNetId, multiConfigAssignments), 0);
+    EXPECT_EQ(mPdc.getConfigIds(mNetId, /*uid=*/1500), (std::vector<unsigned>{1, 2}));
+    EXPECT_EQ(mPdc.getConfigIds(mNetId, /*uid=*/5000), std::vector<unsigned>{3});
+}
+
+TEST_P(PrivateDnsConfigurationTest, GetConfigIds_DeduplicateConfigIds) {
+    // Duplicate configId should be deduplicated:
+    const std::vector<QueryParamsAssignmentParcel>& duplicateAssignments = {
+            {.startUid = 1000,
+             .endUid = 2000,
+             .priority = ConfigPriority::PRIORITY_USER,
+             .configId = 1},
+            {.startUid = 1500,
+             .endUid = 2500,
+             .priority = ConfigPriority::PRIORITY_USER,
+             .configId = 1}};
+    EXPECT_EQ(mPdc.setQueryParamsAssignmentsForNetwork(mNetId, duplicateAssignments), 0);
+    EXPECT_EQ(mPdc.getConfigIds(mNetId, /*uid=*/1500), std::vector<unsigned>{1});
+}
+
 // TODO: add ValidationFail_Strict test.
 
 }  // namespace android::net

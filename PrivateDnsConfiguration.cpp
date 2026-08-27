@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
+#include "aidl/android/net/resolv/unstable/ConfigPriority.h"
 #define LOG_TAG "resolv"
 
 #include "PrivateDnsConfiguration.h"
 
 #include <algorithm>
+#include <optional>
 
 #include <android-base/format.h>
 #include <android-base/logging.h>
@@ -38,6 +40,7 @@
 
 using aidl::android::net::resolv::aidl::IDnsResolverUnsolicitedEventListener;
 using aidl::android::net::resolv::aidl::PrivateDnsValidationEventParcel;
+using aidl::android::net::resolv::unstable::ConfigPriority;
 using android::netdutils::IPAddress;
 using android::netdutils::IPSockAddr;
 using android::netdutils::setThreadName;
@@ -156,6 +159,40 @@ int PrivateDnsConfiguration::setQueryParamsAssignmentsForNetwork(
     return 0;
 }
 
+std::vector<unsigned> PrivateDnsConfiguration::getConfigIds(unsigned netId, uid_t uid) const {
+    std::lock_guard guard(mPrivateDnsLock);
+    // Legacy flow: if no query params assignments are configured, return kLegacyConfigId.
+    if (mQueryParamsAssignments.empty()) {
+        return {kLegacyConfigId};
+    }
+
+    // Multi-configuration flow: return assigned configIds for the matching UID range.
+    std::vector<unsigned> candidateConfigIds;
+    std::optional<ConfigPriority> maxPriority;
+
+    if (const auto it = mQueryParamsAssignments.find(netId);
+        it != mQueryParamsAssignments.end()) {
+        for (const auto& assignment : it->second) {
+            // Assignments are ordered in descending priority by Tethering's DnsConfigService.
+            // Once a match is found at the highest matching priority, any subsequent lower-priority
+            // assignments can be skipped.
+            if (maxPriority.has_value() && assignment.priority < *maxPriority) {
+                break;
+            }
+
+            if (static_cast<uid_t>(assignment.startUid) <= uid &&
+                uid <= static_cast<uid_t>(assignment.endUid)) {
+                maxPriority = assignment.priority;
+                if (std::find(candidateConfigIds.begin(), candidateConfigIds.end(),
+                              assignment.configId) == candidateConfigIds.end()) {
+                    candidateConfigIds.push_back(assignment.configId);
+                }
+            }
+        }
+    }
+    return candidateConfigIds;
+}
+
 int PrivateDnsConfiguration::setDot(int32_t netId, unsigned configId, uint32_t mark,
                                     const std::vector<std::string>& servers,
                                     const std::string& name, const std::string& caCert) {
@@ -226,25 +263,32 @@ PrivateDnsStatus PrivateDnsConfiguration::getStatusLocked(unsigned netId, unsign
         status.mode = modeIt->second;
     }
 
-    const auto netPair = mDotTracker.find(netId);
-    if (netPair != mDotTracker.end()) {
-        const auto configPair = netPair->second.find(configId);
-        if (configPair != netPair->second.end()) {
+    const auto dohNetPair = mDohTracker.find(netId);
+    if (dohNetPair != mDohTracker.end()) {
+        const auto dohConfigPair = dohNetPair->second.find(configId);
+        if (dohConfigPair != dohNetPair->second.end()) {
+            status.dohServersMap.emplace(
+                    IPSockAddr::toIPSockAddr(dohConfigPair->second.ipAddr, kDohPort),
+                    DohServerInfo(dohConfigPair->second.httpsTemplate,
+                                  dohConfigPair->second.status));
+
+            // For non-legacy config, only one protocol is supported at a time. Therefore, we can
+            // return the status directly.
+            if (configId != kLegacyConfigId) {
+                return status;
+            }
+        }
+    }
+
+    const auto dotNetPair = mDotTracker.find(netId);
+    if (dotNetPair != mDotTracker.end()) {
+        const auto configPair = dotNetPair->second.find(configId);
+        if (configPair != dotNetPair->second.end()) {
             for (const auto& [_, server] : configPair->second) {
                 if (server.active()) {
                     status.dotServersMap.emplace(server, server.validationState());
                 }
             }
-        }
-    }
-
-    auto it = mDohTracker.find(netId);
-    if (it != mDohTracker.end()) {
-        auto configPair = it->second.find(configId);
-        if (configPair != it->second.end()) {
-            status.dohServersMap.emplace(
-                    IPSockAddr::toIPSockAddr(configPair->second.ipAddr, kDohPort),
-                    DohServerInfo(configPair->second.httpsTemplate, configPair->second.status));
         }
     }
 

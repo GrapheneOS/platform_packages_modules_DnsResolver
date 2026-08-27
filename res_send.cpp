@@ -147,9 +147,11 @@ using android::net::PrivateDnsConfiguration;
 using android::net::PrivateDnsMode;
 using android::net::PrivateDnsStatus;
 using android::net::PROTO_DOH;
+using android::net::PROTO_DOT;
 using android::net::PROTO_MDNS;
 using android::net::PROTO_TCP;
 using android::net::PROTO_UDP;
+using android::net::Protocol;
 using android::netdutils::IPSockAddr;
 using android::netdutils::Slice;
 using android::netdutils::Stopwatch;
@@ -176,6 +178,9 @@ static ResolvCacheStatus res_cache_lookup(ResState* statp, unsigned configId,
                                           span<const uint8_t> msg, span<uint8_t> ans, int* rcode,
                                           uint32_t flags, int* anslen);
 static int res_mdns_send(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* rcode);
+static int res_nsend_multi_config(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans,
+                                  int* rcode, uint32_t flags, std::chrono::milliseconds sleepTimeMs,
+                                  const std::vector<unsigned>& candidateConfigIds);
 static int res_cleartext_dns_send(ResState* statp, unsigned configId, span<const uint8_t> msg,
                                   span<uint8_t> ans, int* rcode, uint32_t flags,
                                   std::chrono::milliseconds sleepTimeMs,
@@ -488,6 +493,20 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
         }
     }
 
+    const std::vector<unsigned> candidateConfigIds =
+            PrivateDnsConfiguration::getInstance().getConfigIds(statp->netid, statp->uid);
+
+    bool isLegacy =
+            candidateConfigIds.size() == 1 && candidateConfigIds[0] == kLegacyConfigId;
+    bool forceCleartext =
+            statp->netcontext_flags & NET_CONTEXT_FLAG_USE_LOCAL_NAMESERVERS;
+    if (!isLegacy) {
+        return res_nsend_multi_config(statp, msg, ans, rcode, flags, sleepTimeMs,
+                                      forceCleartext
+                                          ? std::vector<unsigned>{kCleartextConfigId}
+                                          : candidateConfigIds);
+    }
+
     int anslen = 0;
     ResolvCacheStatus cache_status =
             res_cache_lookup(statp, kLegacyConfigId, msg, ans, rcode, flags, &anslen);
@@ -508,7 +527,7 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
     }
 
     // Private DNS
-    if (!(statp->netcontext_flags & NET_CONTEXT_FLAG_USE_LOCAL_NAMESERVERS)) {
+    if (!forceCleartext) {
         bool fallback = false;
         int resplen = res_private_dns_send(statp, kLegacyConfigId,
                                            Slice(const_cast<uint8_t*>(msg.data()), msg.size()),
@@ -530,6 +549,114 @@ int res_nsend(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans, int* 
 
     return res_cleartext_dns_send(statp, kLegacyConfigId, msg, ans, rcode, flags, sleepTimeMs,
                                   cache_status);
+}
+
+static int res_nsend_multi_config(ResState* statp, span<const uint8_t> msg, span<uint8_t> ans,
+                                  int* rcode, uint32_t flags, std::chrono::milliseconds sleepTimeMs,
+                                  const std::vector<unsigned>& candidateConfigIds) {
+    // TODO(b/507235686): Set the private DNS mode in statp with the information inferred from
+    // candidateConfigIds.
+
+    int lastErr = -ESRCH;
+
+    for (size_t idx = 0; idx < candidateConfigIds.size(); ++idx) {
+        const unsigned configId = candidateConfigIds[idx];
+
+        int anslen = 0;
+        ResolvCacheStatus cache_status =
+                res_cache_lookup(statp, configId, msg, ans, rcode, flags, &anslen);
+        if (cache_status == RESOLV_CACHE_FOUND) {
+            return anslen;
+        }
+
+        if (statp->nameserverCount() == 0) {
+            // We have no nameservers configured and it's not a MDNS resolution, so there's no
+            // point trying. Tell the cache the query failed, or any retries and anyone else
+            // asking the same question will block for PENDING_REQUEST_TIMEOUT seconds instead
+            // of failing fast.
+            _resolv_cache_query_failed(statp->netid, configId, msg, flags);
+            LOG(DEBUG) << __func__ << ": no nameserver, netid: " << statp->netid << ", configId: "
+                       << configId;
+            errno = ESRCH;
+            return -ESRCH;
+        }
+
+        if (configId == kCleartextConfigId) {
+            return res_cleartext_dns_send(statp, configId, msg, ans, rcode, flags, sleepTimeMs,
+                                          cache_status);
+        }
+
+        auto privateDnsStatus =
+                PrivateDnsConfiguration::getInstance().getStatus(statp->netid, configId);
+
+        bool hasServers = !privateDnsStatus.dotServersMap.empty()
+                                  ? !privateDnsStatus.validatedServers().empty()
+                                  : privateDnsStatus.hasValidatedDohServers();
+        const bool isLastConfig = (idx == candidateConfigIds.size() - 1);
+
+        if (!hasServers && isLastConfig) {
+            // Sleep and iterate some small number of times checking for the arrival of resolved and
+            // validated server IP addresses, instead of returning an immediate error.
+            // This is needed because as soon as a network becomes the default network, apps will
+            // send DNS queries on that network. If no servers have yet validated, and we do not
+            // block those queries, they would immediately fail, causing application-visible errors.
+            // Note that this can happen even before the network validates, since an unvalidated
+            // network can become the default network if no validated networks are available.
+            //
+            // TODO: see if there is a better way to address this problem, such as buffering the
+            // queries in a queue or only blocking queries for the first few seconds after a
+            // default network change.
+            for (int i = 0; i < 42; i++) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                privateDnsStatus =
+                        PrivateDnsConfiguration::getInstance().getStatus(statp->netid, configId);
+                hasServers = !privateDnsStatus.dotServersMap.empty()
+                                     ? !privateDnsStatus.validatedServers().empty()
+                                     : privateDnsStatus.hasValidatedDohServers();
+                if (hasServers) {
+                    break;
+                }
+            }
+
+            if (!hasServers) {
+                lastErr = -ETIMEDOUT;
+            }
+        }
+
+        if (hasServers) {
+            int resplen = 0;
+            if (!privateDnsStatus.dotServersMap.empty()) {
+                resplen = res_tls_send(privateDnsStatus.validatedServers(), statp,
+                                       Slice(const_cast<uint8_t*>(msg.data()), msg.size()),
+                                       Slice(ans.data(), ans.size()), rcode,
+                                       /*hasFallback=*/!isLastConfig);
+            } else {
+                resplen = res_doh_send(statp, configId,
+                                       Slice(const_cast<uint8_t*>(msg.data()), msg.size()),
+                                       Slice(ans.data(), ans.size()), rcode);
+            }
+
+            if (resplen > 0) {
+                LOG(DEBUG) << __func__ << ": got answer from "
+                           << (!privateDnsStatus.dotServersMap.empty() ? "DoT" : "DoH")
+                           << ", configId: " << configId;
+                res_pquery(ans.first(resplen));
+                if (cache_status == RESOLV_CACHE_NOTFOUND) {
+                    resolv_cache_add(statp->netid, configId, msg, ans.first(resplen));
+                }
+                return resplen;
+            }
+
+            lastErr = resplen;
+        }
+
+        _resolv_cache_query_failed(statp->netid, configId, msg, flags);
+        LOG(DEBUG) << "Private DNS failed with "
+                   << (!privateDnsStatus.dotServersMap.empty() ? "DoT" : "DoH")
+                   << ", configId: " << configId;
+    }
+
+    return lastErr;
 }
 
 static int res_cleartext_dns_send(ResState* statp, unsigned configId, span<const uint8_t> msg,
