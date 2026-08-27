@@ -56,6 +56,7 @@ struct DohServerInfo {
 struct PrivateDnsStatus {
     PrivateDnsMode mode;
 
+    // For a non-kLegacyConfigId config, only one of dotServersMap or dohServersMap will be filled.
     // TODO: change the type to std::vector<DnsTlsServer>.
     std::map<DnsTlsServer, Validation, AddressComparator> dotServersMap;
 
@@ -131,6 +132,11 @@ class PrivateDnsConfiguration {
     PrivateDnsStatus getStatus(unsigned netId, unsigned configId) const EXCLUDES(mPrivateDnsLock);
     NetworkDnsServerSupportReported getStatusForMetrics(unsigned netId, unsigned configId) const
             EXCLUDES(mPrivateDnsLock);
+
+    // Returns the list of configuration IDs applicable for the given network ID and UID.
+    // If the returned list contains a single value of kLegacyConfigId, the configuration is set
+    // through the legacy flow. Otherwise, it is set through the multi-configuration flow.
+    std::vector<unsigned> getConfigIds(unsigned netId, uid_t uid) const EXCLUDES(mPrivateDnsLock);
 
     void clear(unsigned netId) EXCLUDES(mPrivateDnsLock);
 
