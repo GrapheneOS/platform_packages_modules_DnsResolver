@@ -55,6 +55,8 @@ mod cpp2rust {
         fn is_enabled(self: &FfiServer) -> bool;
         fn configure_forwarding(self: &FfiServer, ifindex: u32, netid: u32, uid: u32) -> i32;
         fn stop_forwarding(self: &FfiServer, ifindex: u32) -> i32;
+        #[cfg(feature = "ffi-test-only")]
+        fn panic_for_test(self: &FfiServer) -> i32;
     }
 }
 
@@ -146,5 +148,10 @@ impl FfiServer {
 
     fn stop_forwarding(&self, ifindex: u32) -> i32 {
         self.server.lock().unwrap().stop_forwarding(ifindex)
+    }
+
+    #[cfg(feature = "ffi-test-only")]
+    fn panic_for_test(&self) -> i32 {
+        self.server.lock().unwrap().panic_for_test()
     }
 }
